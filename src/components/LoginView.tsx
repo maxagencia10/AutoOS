@@ -11,6 +11,7 @@ import {
   Crown,
   Store,
   ShieldCheck,
+  Cloud,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { Usuario } from '../types';
@@ -25,6 +26,8 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSucesso, onIrParaAd
   const {
     loginUsuario,
     loginAdminGeral,
+    loginComGoogleNuvem,
+    sincronizandoNuvem,
     oficinasDisponiveis,
     oficinaAtiva,
     selecionarOficina,
@@ -37,6 +40,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSucesso, onIrParaAd
   const [identificador, setIdentificador] = useState('');
   const [senha, setSenha] = useState('');
   const [mostrarSenha, setMostrarSenha] = useState(false);
+  const [mostrarLoginLocal, setMostrarLoginLocal] = useState(false);
   const [carregando, setCarregando] = useState(false);
   const [erro, setErro] = useState('');
   const [sucessoMsg, setSucessoMsg] = useState('');
@@ -51,6 +55,17 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSucesso, onIrParaAd
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
+      if (isPortalMaster) {
+        setConviteData(null);
+        setIsAcessoLojistaConvite(false);
+        setOficinaUrlNome(null);
+        setOficinaUrlSlug(null);
+        setEmailVinculadoLink(null);
+        setErro('');
+        setSucessoMsg('');
+        return;
+      }
+
       const { tokenData, urlOficina, urlSlug, urlEmail, isPortalLoja } = extrairParametrosConvite();
 
       if (tokenData) {
@@ -89,10 +104,14 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSucesso, onIrParaAd
           }
         } else {
           setIsAcessoLojistaConvite(false);
+          setOficinaUrlNome(null);
+          setOficinaUrlSlug(null);
+          setErro('');
+          setSucessoMsg('');
         }
       }
     }
-  }, [oficinasDisponiveis]);
+  }, [oficinasDisponiveis, isPortalMaster, isPortalLojaContext]);
 
   useEffect(() => {
     if (erroPortalLoja) {
@@ -119,21 +138,12 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSucesso, onIrParaAd
     try {
       if (isPortalMaster) {
         const resMaster = await loginAdminGeral(idUsar, senha);
-        if (resMaster.sucesso) {
+        if (resMaster.sucesso && resMaster.usuario) {
           setSucessoMsg('Acesso Master autorizado! Abrindo Administração Geral...');
+          const masterUser = resMaster.usuario;
           setTimeout(() => {
             if (onLoginSucesso) {
-              onLoginSucesso(
-                {
-                  id: 'admin_master',
-                  oficina_id: 'oficina_matriz',
-                  nome: 'Administrador Geral',
-                  email: idUsar,
-                  perfil: 'SUPERADMIN',
-                  ativo: true,
-                },
-                false
-              );
+              onLoginSucesso(masterUser, false);
             }
           }, 350);
         } else {
@@ -159,13 +169,41 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSucesso, onIrParaAd
     }
   };
 
+  const handleLoginGoogle = async () => {
+    setCarregando(true);
+    setErro('');
+    setSucessoMsg('');
+    try {
+      const res = await loginComGoogleNuvem(isPortalMaster);
+      if (res.sucesso && res.usuario) {
+        const user = res.usuario;
+        setSucessoMsg(
+          isPortalMaster
+            ? 'Conta Google Master verificada! Abrindo Administração Geral...'
+            : `Bem-vindo, ${user.nome}! Carregando dados da oficina em nuvem...`
+        );
+        setTimeout(() => {
+          if (onLoginSucesso) onLoginSucesso(user, res.isPrimeiroAcesso);
+        }, 400);
+      } else {
+        setErro(res.mensagem || 'Não foi possível entrar com sua conta Google.');
+      }
+    } catch (err: any) {
+      setErro(err.message || 'Erro ao autenticar com o Google.');
+    } finally {
+      setCarregando(false);
+    }
+  };
+
   const portalRestritoLoja = !isPortalMaster && (isPortalLojaContext || isAcessoLojistaConvite);
 
-  // Identifica a oficina exibida exclusivamente quando em portal de loja ou ativa
+  // Identifica a oficina exibida exclusivamente quando em portal de loja ou ativa (inclusive em novo dispositivo antes do login Google)
   const oficinaExibida = portalRestritoLoja
     ? oficinaAtiva ||
       (oficinaUrlNome
         ? { nome: oficinaUrlNome, plano: oficinaUrlPlano || 'PRO', slug: oficinaUrlSlug || '' }
+        : oficinaUrlSlug
+        ? { nome: 'Portal Exclusivo da Oficina', plano: 'NUVEM', slug: oficinaUrlSlug }
         : null)
     : null;
 
@@ -207,10 +245,10 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSucesso, onIrParaAd
           </div>
           <p className="text-xs text-zinc-400 max-w-sm mx-auto">
             {isPortalMaster
-              ? 'Portal Master exclusivo para gestão de lojas, usuários e configurações globais da plataforma.'
+              ? 'Portal Master em nuvem para gestão central de lojas, usuários e assinaturas.'
               : portalRestritoLoja
-              ? 'Portal protegido e vinculado exclusivamente aos usuários desta oficina.'
-              : 'Acesso ao sistema de gestão e Ordens de Serviço automotivas.'}
+              ? 'Portal em nuvem da sua oficina. Entre com seu e-mail autorizado para acessar clientes, veículos e OS de qualquer dispositivo.'
+              : 'Sistema em nuvem para gestão e Ordens de Serviço automotivas.'}
           </p>
         </div>
 
@@ -278,107 +316,150 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSucesso, onIrParaAd
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-4">
-            {erro && (
-              <div className="p-3 bg-red-950/60 border border-red-800/80 rounded-xl flex items-start gap-2.5 text-xs text-red-200 animate-in fade-in">
-                <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
-                <div className="flex-1">
-                  <p className="font-semibold">Acesso não autorizado</p>
-                  <p className="text-red-300/90 mt-0.5">{erro}</p>
-                </div>
-              </div>
-            )}
-
-            {sucessoMsg && (
-              <div className="p-3 bg-emerald-950/60 border border-emerald-800/80 rounded-xl flex items-center gap-2.5 text-xs text-emerald-200 animate-in fade-in">
-                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                <p className="font-medium">{sucessoMsg}</p>
-              </div>
-            )}
-
-            {/* E-mail / Identificador */}
-            <div>
-              <label className="block text-xs font-semibold text-zinc-300 mb-1.5 flex items-center justify-between">
-                <span>E-mail do Administrador ou Usuário</span>
-                {emailVinculadoLink && (
-                  <span className="text-[11px] text-emerald-400 font-normal">Vinculado ao link</span>
-                )}
-              </label>
-              <div className="relative">
-                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-zinc-500">
-                  <Mail className="w-4 h-4" />
-                </div>
-                <input
-                  type="text"
-                  required
-                  autoFocus={!identificador}
-                  value={identificador}
-                  onChange={(e) => setIdentificador(e.target.value)}
-                  placeholder="admin@sualoja.com"
-                  className="w-full pl-9 pr-3 py-2.5 bg-zinc-950 border border-zinc-700 rounded-xl text-white text-xs sm:text-sm focus:outline-none focus:border-red-500 focus:ring-1 focus:ring-red-500 transition placeholder:text-zinc-600"
-                />
+          {erro && (
+            <div className="p-3 bg-red-950/60 border border-red-800/80 rounded-xl flex items-start gap-2.5 text-xs text-red-200 animate-in fade-in">
+              <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+              <div className="flex-1">
+                <p className="font-semibold">Acesso não autorizado</p>
+                <p className="text-red-300/90 mt-0.5">{erro}</p>
               </div>
             </div>
+          )}
 
-            {/* Senha */}
-            <div>
-              <label className="block text-xs font-semibold text-zinc-300 mb-1.5 flex items-center justify-between">
-                <span>Senha de Acesso</span>
-                <span className="text-[11px] text-zinc-500 font-normal">Digite sua senha</span>
-              </label>
-              <div className="relative">
-                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-zinc-500">
-                  <Lock className="w-4 h-4" />
-                </div>
-                <input
-                  type={mostrarSenha ? 'text' : 'password'}
-                  required
-                  autoFocus={!!identificador}
-                  value={senha}
-                  onChange={(e) => setSenha(e.target.value)}
-                  placeholder="••••••••"
-                  className="w-full pl-9 pr-10 py-2.5 bg-zinc-950 border border-zinc-700 rounded-xl text-white text-xs sm:text-sm focus:outline-none focus:border-red-500 focus:ring-1 focus:ring-red-500 transition placeholder:text-zinc-600"
-                />
-                <button
-                  type="button"
-                  onClick={() => setMostrarSenha(!mostrarSenha)}
-                  className="absolute inset-y-0 right-0 pr-3 flex items-center text-zinc-500 hover:text-zinc-300 cursor-pointer"
-                  title={mostrarSenha ? 'Ocultar senha' : 'Exibir senha'}
-                >
-                  {mostrarSenha ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
+          {sucessoMsg && (
+            <div className="p-3 bg-emerald-950/60 border border-emerald-800/80 rounded-xl flex items-center gap-2.5 text-xs text-emerald-200 animate-in fade-in">
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              <p className="font-medium">{sucessoMsg}</p>
             </div>
+          )}
 
-            {/* Botão Entrar */}
+          {/* CTA Principal: Acesso Automático em Nuvem via Google */}
+          <div className="space-y-2.5">
             <button
-              type="submit"
-              disabled={carregando}
-              className={`w-full py-3 px-4 font-bold text-xs sm:text-sm rounded-xl shadow-lg transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 border ${
+              type="button"
+              id="btn-login-google-nuvem"
+              onClick={handleLoginGoogle}
+              disabled={carregando || sincronizandoNuvem}
+              className={`w-full py-3.5 px-4 font-bold text-xs sm:text-sm rounded-xl shadow-lg transition flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-50 border ${
                 isPortalMaster
                   ? 'bg-gradient-to-r from-amber-600 via-amber-500 to-amber-600 hover:from-amber-500 hover:to-amber-500 text-zinc-950 shadow-amber-950/40 border-amber-400'
                   : 'bg-red-600 hover:bg-red-500 active:bg-red-700 text-white shadow-red-950 border-red-500'
               }`}
             >
-              {carregando ? (
+              {carregando || sincronizandoNuvem ? (
                 <>
                   <div className="w-4 h-4 border-2 border-current border-t-transparent rounded-full animate-spin" />
-                  <span>{isPortalMaster ? 'Autenticando Master...' : 'Validando acesso da loja...'}</span>
-                </>
-              ) : isPortalMaster ? (
-                <>
-                  <Crown className="w-4 h-4" />
-                  <span>Entrar na Administração Geral</span>
-                  <ArrowRight className="w-4 h-4" />
+                  <span>Carregando dados da oficina na nuvem...</span>
                 </>
               ) : (
                 <>
-                  <span>{conviteData ? 'Entrar e Abrir Cadastro da Loja' : 'Entrar na Oficina'}</span>
+                  <Cloud className="w-4 h-4" />
+                  <span>
+                    {isPortalMaster
+                      ? 'Entrar na Administração Geral (Google)'
+                      : portalRestritoLoja
+                      ? 'Entrar na Loja na Nuvem (Google)'
+                      : 'Entrar com Google (Nuvem AutoOS)'}
+                  </span>
                   <ArrowRight className="w-4 h-4" />
                 </>
               )}
             </button>
-          </form>
+            <p className="text-[11px] text-zinc-400 text-center leading-relaxed">
+              Todos os clientes, veículos e ordens de serviço carregam automaticamente em qualquer computador ou celular.
+            </p>
+          </div>
+
+          <div className="pt-1">
+            <button
+              type="button"
+              onClick={() => setMostrarLoginLocal((prev) => !prev)}
+              className="w-full py-2 text-[11px] font-semibold text-zinc-400 hover:text-zinc-200 border border-zinc-800 hover:border-zinc-700 rounded-xl bg-zinc-950/60 transition cursor-pointer"
+            >
+              {mostrarLoginLocal
+                ? 'Ocultar acesso offline com senha local'
+                : 'Acesso Offline / Usar E-mail e Senha Local'}
+            </button>
+          </div>
+
+          {mostrarLoginLocal && (
+            <form onSubmit={handleSubmit} className="space-y-4 pt-2 border-t border-zinc-800 animate-in fade-in">
+              {/* E-mail / Identificador */}
+              <div>
+                <label className="block text-xs font-semibold text-zinc-300 mb-1.5 flex items-center justify-between">
+                  <span>E-mail do Administrador ou Usuário</span>
+                  {emailVinculadoLink && (
+                    <span className="text-[11px] text-emerald-400 font-normal">Vinculado ao link</span>
+                  )}
+                </label>
+                <div className="relative">
+                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-zinc-500">
+                    <Mail className="w-4 h-4" />
+                  </div>
+                  <input
+                    type="text"
+                    required
+                    value={identificador}
+                    onChange={(e) => setIdentificador(e.target.value)}
+                    placeholder="admin@sualoja.com"
+                    className="w-full pl-9 pr-3 py-2.5 bg-zinc-950 border border-zinc-700 rounded-xl text-white text-xs sm:text-sm focus:outline-none focus:border-red-500 focus:ring-1 focus:ring-red-500 transition placeholder:text-zinc-600"
+                  />
+                </div>
+              </div>
+
+              {/* Senha */}
+              <div>
+                <label className="block text-xs font-semibold text-zinc-300 mb-1.5 flex items-center justify-between">
+                  <span>Senha Local</span>
+                  <span className="text-[11px] text-zinc-500 font-normal">Apenas para acesso offline</span>
+                </label>
+                <div className="relative">
+                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-zinc-500">
+                    <Lock className="w-4 h-4" />
+                  </div>
+                  <input
+                    type={mostrarSenha ? 'text' : 'password'}
+                    required
+                    value={senha}
+                    onChange={(e) => setSenha(e.target.value)}
+                    placeholder="••••••••"
+                    className="w-full pl-9 pr-10 py-2.5 bg-zinc-950 border border-zinc-700 rounded-xl text-white text-xs sm:text-sm focus:outline-none focus:border-red-500 focus:ring-1 focus:ring-red-500 transition placeholder:text-zinc-600"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setMostrarSenha(!mostrarSenha)}
+                    className="absolute inset-y-0 right-0 pr-3 flex items-center text-zinc-500 hover:text-zinc-300 cursor-pointer"
+                    title={mostrarSenha ? 'Ocultar senha' : 'Exibir senha'}
+                  >
+                    {mostrarSenha ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={carregando}
+                className="w-full py-2.5 px-4 font-semibold text-xs rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-100 border border-zinc-700 transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+              >
+                {carregando ? (
+                  <>
+                    <div className="w-4 h-4 border-2 border-current border-t-transparent rounded-full animate-spin" />
+                    <span>{isPortalMaster ? 'Autenticando Master...' : 'Validando acesso local...'}</span>
+                  </>
+                ) : isPortalMaster ? (
+                  <>
+                    <Crown className="w-4 h-4 text-amber-400" />
+                    <span>Entrar Offline na Administração Geral</span>
+                  </>
+                ) : (
+                  <>
+                    <span>{conviteData ? 'Entrar Offline e Abrir Loja' : 'Entrar Offline com Senha'}</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </>
+                )}
+              </button>
+            </form>
+          )}
 
           {/* Dica de segurança e primeiro acesso */}
           <div className="text-[11px] text-zinc-400 bg-zinc-950/60 p-3 rounded-xl border border-zinc-800 text-center space-y-1">
@@ -386,15 +467,15 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSucesso, onIrParaAd
               {isPortalMaster
                 ? 'Acesso Restrito (SUPERADMIN)'
                 : portalRestritoLoja
-                ? 'Acesso Restrito à Unidade'
-                : 'Primeiro acesso à sua oficina?'}
+                ? 'Acesso Exclusivo e Automático em Nuvem'
+                : 'Acesso em Nuvem Multi-Dispositivos'}
             </p>
             <p className="text-zinc-500 leading-relaxed">
               {isPortalMaster
                 ? 'Esta URL (/admin) é exclusiva para o Administrador Geral da plataforma. Contas de lojas individuais não possuem permissão aqui.'
                 : portalRestritoLoja
-                ? 'Este link é exclusivo desta loja. Apenas usuários vinculados a ela podem autenticar; acessos de outras lojas serão negados.'
-                : 'Utilize o e-mail e a senha cadastrados ou acesse pelo link exclusivo enviado para a sua oficina.'}
+                ? 'Entre com a conta Google vinculada a esta loja: todas as OS, clientes e configurações carregam e sincronizam sozinhos em qualquer dispositivo.'
+                : 'Utilize sua conta Google vinculada ou acesse pelo link exclusivo enviado para a sua oficina.'}
             </p>
           </div>
 
@@ -428,7 +509,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSucesso, onIrParaAd
         {/* Rodapé Informativo */}
         <div className="text-center text-[11px] text-zinc-500 space-y-1">
           <p>AutoOS • Plataforma Multi-Lojas para Oficinas Mecânicas</p>
-          <p className="text-zinc-600">PostgreSQL WASM local com persistência segura no navegador</p>
+          <p className="text-zinc-600">Dados em nuvem com sincronização automática em tempo real</p>
         </div>
       </div>
     </div>

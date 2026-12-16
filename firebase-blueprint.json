@@ -1,0 +1,376 @@
+{
+  "entities": {
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Registro de Administrador Geral (SuperAdmin) autorizado a gerenciar todas as oficinas na nuvem.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Auth UID do SuperAdmin" },
+        "email": { "type": "string", "format": "email" },
+        "nome": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "nome", "createdAt", "updatedAt"]
+    },
+    "CloudUserProfile": {
+      "title": "CloudUserProfile",
+      "description": "Perfil privado do usuário autenticado na nuvem, vinculando sua identidade Firebase à sua oficina ativa.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string", "format": "email" },
+        "nome": { "type": "string" },
+        "role": { "type": "string", "enum": ["USER", "SUPERADMIN"] },
+        "oficinaId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "nome", "role", "oficinaId", "createdAt", "updatedAt"]
+    },
+    "UserOficinaLink": {
+      "title": "UserOficinaLink",
+      "description": "Índice seguro de vínculo e-mail -> oficina/convite para descoberta automática após login Google em nova máquina.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "email": { "type": "string", "format": "email" },
+        "oficinaId": { "type": "string" },
+        "oficinaNome": { "type": "string" },
+        "slug": { "type": "string" },
+        "conviteId": { "type": "string" },
+        "perfil": { "type": "string", "enum": ["ADMINISTRADOR", "MECANICO"] },
+        "ativo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "email", "oficinaId", "oficinaNome", "conviteId", "perfil", "ativo", "createdAt", "updatedAt"]
+    },
+    "Oficina": {
+      "title": "Oficina",
+      "description": "Dados cadastrais, identidade visual e plano SaaS de uma oficina mecânica.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "slug": { "type": "string" },
+        "nome": { "type": "string" },
+        "razao_social": { "type": "string" },
+        "nome_fantasia": { "type": "string" },
+        "cnpj": { "type": "string" },
+        "telefone": { "type": "string" },
+        "whatsapp": { "type": "string" },
+        "email": { "type": "string" },
+        "cep": { "type": "string" },
+        "logradouro": { "type": "string" },
+        "numero": { "type": "string" },
+        "complemento": { "type": "string" },
+        "bairro": { "type": "string" },
+        "cidade": { "type": "string" },
+        "estado": { "type": "string" },
+        "logo": { "type": "string" },
+        "logo_url": { "type": "string" },
+        "banner_cabecalho": { "type": "string" },
+        "cabecalho_fundo": { "type": "string" },
+        "cabecalho_logo": { "type": "string" },
+        "cabecalho_escritas": { "type": "string" },
+        "modo_cabecalho": { "type": "string" },
+        "texto_institucional": { "type": "string" },
+        "texto_padrao_garantia": { "type": "string" },
+        "texto_padrao_condicoes": { "type": "string" },
+        "condicoes_gerais": { "type": "string" },
+        "status_empresa": { "type": "string", "enum": ["ATIVA", "EM_TESTE", "BLOQUEADA", "CANCELADA"] },
+        "plano": { "type": "string", "enum": ["BRONZE", "PRATA", "OURO", "PRO", "ILIMITADO"] },
+        "limite_os_mensal": { "type": "integer" },
+        "data_expiracao": { "type": "string" },
+        "responsavel_nome": { "type": "string" },
+        "responsavel_contato": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "slug", "nome", "status_empresa", "plano", "limite_os_mensal", "createdAt", "updatedAt"]
+    },
+    "OficinaMembro": {
+      "title": "OficinaMembro",
+      "description": "Portão de autorização (RBAC) por oficina vinculando Firebase UID ao perfil dentro da loja.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "oficinaId": { "type": "string" },
+        "email": { "type": "string", "format": "email" },
+        "nome": { "type": "string" },
+        "perfil": { "type": "string", "enum": ["ADMINISTRADOR", "MECANICO"] },
+        "ativo": { "type": "boolean" },
+        "conviteId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "oficinaId", "email", "nome", "perfil", "ativo", "createdAt", "updatedAt"]
+    },
+    "OficinaConvite": {
+      "title": "OficinaConvite",
+      "description": "Convite nominal emitido pelo administrador para vincular um usuário Google à loja em outra máquina.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "oficinaId": { "type": "string" },
+        "email": { "type": "string", "format": "email" },
+        "nome": { "type": "string" },
+        "perfil": { "type": "string", "enum": ["ADMINISTRADOR", "MECANICO"] },
+        "ativo": { "type": "boolean" },
+        "claimedByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "oficinaId", "email", "nome", "perfil", "ativo", "claimedByUid", "createdAt", "updatedAt"]
+    },
+    "UsuarioLoja": {
+      "title": "UsuarioLoja",
+      "description": "Cadastro operacional dos usuários vinculados à oficina.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "oficina_id": { "type": "string" },
+        "nome": { "type": "string" },
+        "email": { "type": "string" },
+        "telefone": { "type": "string" },
+        "cep": { "type": "string" },
+        "logradouro": { "type": "string" },
+        "numero": { "type": "string" },
+        "bairro": { "type": "string" },
+        "cidade": { "type": "string" },
+        "estado": { "type": "string" },
+        "perfil": { "type": "string", "enum": ["ADMINISTRADOR", "MECANICO"] },
+        "ativo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "oficina_id", "nome", "email", "perfil", "ativo", "createdAt", "updatedAt"]
+    },
+    "Cliente": {
+      "title": "Cliente",
+      "description": "Cliente da oficina mecânica.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "oficina_id": { "type": "string" },
+        "nome": { "type": "string" },
+        "cpf_cnpj": { "type": "string" },
+        "telefone": { "type": "string" },
+        "whatsapp": { "type": "string" },
+        "email": { "type": "string" },
+        "cep": { "type": "string" },
+        "logradouro": { "type": "string" },
+        "numero": { "type": "string" },
+        "complemento": { "type": "string" },
+        "bairro": { "type": "string" },
+        "cidade": { "type": "string" },
+        "estado": { "type": "string" },
+        "created_at": { "type": "string" },
+        "updated_at": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "oficina_id", "nome", "createdAt", "updatedAt"]
+    },
+    "Veiculo": {
+      "title": "Veiculo",
+      "description": "Veículo vinculado a um cliente da oficina.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "oficina_id": { "type": "string" },
+        "cliente_id": { "type": "string" },
+        "cliente_nome": { "type": "string" },
+        "veiculo": { "type": "string" },
+        "marca": { "type": "string" },
+        "ano": { "type": "integer" },
+        "cor": { "type": "string" },
+        "placa": { "type": "string" },
+        "quilometragem": { "type": "integer" },
+        "created_at": { "type": "string" },
+        "updated_at": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "oficina_id", "cliente_id", "veiculo", "marca", "ano", "cor", "placa", "quilometragem", "createdAt", "updatedAt"]
+    },
+    "OrdemServico": {
+      "title": "OrdemServico",
+      "description": "Ordem de Serviço completa da oficina com snapshot do cliente, veículo e totais financeiros.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "oficina_id": { "type": "string" },
+        "numero": { "type": "integer" },
+        "numero_formatado": { "type": "string" },
+        "data": { "type": "string" },
+        "hora": { "type": "string" },
+        "cliente_id": { "type": "string" },
+        "veiculo_id": { "type": "string" },
+        "cliente_nome": { "type": "string" },
+        "cliente_cpf_cnpj": { "type": "string" },
+        "cliente_telefone": { "type": "string" },
+        "cliente_whatsapp": { "type": "string" },
+        "cliente_email": { "type": "string" },
+        "cliente_endereco": { "type": "string" },
+        "cliente_cep": { "type": "string" },
+        "veiculo_modelo": { "type": "string" },
+        "veiculo_marca": { "type": "string" },
+        "veiculo_ano": { "type": "integer" },
+        "veiculo_cor": { "type": "string" },
+        "veiculo_placa": { "type": "string" },
+        "quilometragem": { "type": "integer" },
+        "quilometragem_anterior": { "type": "integer" },
+        "reclamacao_cliente": { "type": "string" },
+        "diagnostico_avaliacao": { "type": "string" },
+        "itens": { "type": "array" },
+        "subtotal": { "type": "number" },
+        "desconto": { "type": "number" },
+        "acrescimo": { "type": "number" },
+        "total": { "type": "number" },
+        "forma_pagamento": { "type": "string" },
+        "observacoes": { "type": "string" },
+        "garantia": { "type": "string" },
+        "status": {
+          "type": "string",
+          "enum": ["ABERTA", "AGUARDANDO APROVAÇÃO", "APROVADA", "EM EXECUÇÃO", "CONCLUÍDA", "ENTREGUE", "CANCELADA"]
+        },
+        "motivo_cancelamento": { "type": "string" },
+        "cancelado_por_usuario": { "type": "string" },
+        "data_cancelamento": { "type": "string" },
+        "usuario_responsavel_id": { "type": "string" },
+        "usuario_responsavel_nome": { "type": "string" },
+        "created_at": { "type": "string" },
+        "updated_at": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "oficina_id",
+        "numero",
+        "numero_formatado",
+        "data",
+        "hora",
+        "cliente_id",
+        "veiculo_id",
+        "cliente_nome",
+        "veiculo_modelo",
+        "veiculo_marca",
+        "veiculo_ano",
+        "veiculo_cor",
+        "veiculo_placa",
+        "quilometragem",
+        "reclamacao_cliente",
+        "subtotal",
+        "desconto",
+        "acrescimo",
+        "total",
+        "forma_pagamento",
+        "status",
+        "usuario_responsavel_nome",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ItemOS": {
+      "title": "ItemOS",
+      "description": "Item de serviço ou peça vinculado a uma Ordem de Serviço.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "os_id": { "type": "string" },
+        "tipo": { "type": "string", "enum": ["SERVICO", "PECA"] },
+        "descricao": { "type": "string" },
+        "quantidade": { "type": "number" },
+        "valor_unitario": { "type": "number" },
+        "valor_total": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "os_id", "tipo", "descricao", "quantidade", "valor_unitario", "valor_total", "createdAt", "updatedAt"]
+    },
+    "HistoricoStatus": {
+      "title": "HistoricoStatus",
+      "description": "Registro imutável de auditoria de mudança de status da Ordem de Serviço.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "os_id": { "type": "string" },
+        "status_anterior": { "type": "string" },
+        "status_novo": { "type": "string" },
+        "usuario_id": { "type": "string" },
+        "usuario_nome": { "type": "string" },
+        "motivo": { "type": "string" },
+        "data_hora": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "os_id", "status_anterior", "status_novo", "usuario_nome", "data_hora", "createdAt"]
+    },
+    "OficinaCounter": {
+      "title": "OficinaCounter",
+      "description": "Contador sequencial atômico de numeração de OS entre máquinas.",
+      "type": "object",
+      "properties": {
+        "nextNumero": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["nextNumero", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": "AdminUser",
+      "description": "Lista de contas SuperAdmin autorizadas."
+    },
+    "/users/{userId}": {
+      "schema": "CloudUserProfile",
+      "description": "Perfil privado do usuário autenticado."
+    },
+    "/user_oficina_links/{linkId}": {
+      "schema": "UserOficinaLink",
+      "description": "Índice de convites e vínculos de oficina por e-mail verificado."
+    },
+    "/oficinas/{oficinaId}": {
+      "schema": "Oficina",
+      "description": "Cadastro raiz de cada loja/oficina."
+    },
+    "/oficinas/{oficinaId}/membros/{memberUid}": {
+      "schema": "OficinaMembro",
+      "description": "Membros autenticados vinculados à oficina."
+    },
+    "/oficinas/{oficinaId}/convites/{conviteId}": {
+      "schema": "OficinaConvite",
+      "description": "Convites nominais para ingresso seguro de usuários em múltiplas máquinas."
+    },
+    "/oficinas/{oficinaId}/usuarios_loja/{usuarioId}": {
+      "schema": "UsuarioLoja",
+      "description": "Operadores da oficina sincronizados entre máquinas."
+    },
+    "/oficinas/{oficinaId}/clientes/{clienteId}": {
+      "schema": "Cliente",
+      "description": "Clientes da oficina."
+    },
+    "/oficinas/{oficinaId}/veiculos/{veiculoId}": {
+      "schema": "Veiculo",
+      "description": "Veículos dos clientes da oficina."
+    },
+    "/oficinas/{oficinaId}/ordens_servico/{osId}": {
+      "schema": "OrdemServico",
+      "description": "Ordens de serviço da oficina."
+    },
+    "/oficinas/{oficinaId}/ordens_servico/{osId}/itens/{itemId}": {
+      "schema": "ItemOS",
+      "description": "Itens de peças e serviços da OS."
+    },
+    "/oficinas/{oficinaId}/ordens_servico/{osId}/historico/{histId}": {
+      "schema": "HistoricoStatus",
+      "description": "Histórico imutável de status da OS."
+    },
+    "/oficinas/{oficinaId}/meta/{docId}": {
+      "schema": "OficinaCounter",
+      "description": "Metadados e contador atômico de numeração da oficina."
+    }
+  }
+}

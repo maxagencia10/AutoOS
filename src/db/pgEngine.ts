@@ -576,11 +576,29 @@ export async function seedInitialData(db: PGlite): Promise<void> {
     ]
   );
 
+  // Garante conta Master (SUPERADMIN) padrão
+  await db.query(
+    `INSERT INTO usuarios (id, oficina_id, nome, email, senha, perfil, ativo, telefone)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+     ON CONFLICT (id) DO NOTHING`,
+    [
+      'admin_master',
+      OFICINA_PADRAO.id,
+      'Administrador Geral (Master)',
+      'maxagencia@gmail.com',
+      'admin137713',
+      'SUPERADMIN',
+      true,
+      '(11) 96944-0424',
+    ]
+  );
+
   // Salva Usuários
   for (const user of USUARIOS_INICIAIS) {
     await db.query(
       `INSERT INTO usuarios (id, oficina_id, nome, email, senha, perfil, ativo)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       ON CONFLICT (id) DO NOTHING`,
       [user.id, user.oficina_id, user.nome, user.email, user.senha || '123', user.perfil, user.ativo]
     );
   }
@@ -615,7 +633,7 @@ export async function seedInitialData(db: PGlite): Promise<void> {
   for (const os of ORDENS_SERVICO_DEMO) {
     await db.query(
       `INSERT INTO ordens_servico (
-        id, numero, numero_formatado, data, hora, cliente_id, veiculo_id,
+        id, oficina_id, numero, numero_formatado, data, hora, cliente_id, veiculo_id,
         cliente_nome, cliente_cpf_cnpj, cliente_telefone, cliente_whatsapp, cliente_email,
         cliente_endereco, cliente_cep, veiculo_modelo, veiculo_marca, veiculo_ano,
         veiculo_cor, veiculo_placa, quilometragem, quilometragem_anterior,
@@ -624,10 +642,10 @@ export async function seedInitialData(db: PGlite): Promise<void> {
         usuario_responsavel_id, usuario_responsavel_nome
       ) VALUES (
         $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
-        $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33
+        $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34
       )`,
       [
-        os.id, os.numero, os.numero_formatado, os.data, os.hora, os.cliente_id, os.veiculo_id,
+        os.id, os.oficina_id || OFICINA_PADRAO.id, os.numero, os.numero_formatado, os.data, os.hora, os.cliente_id, os.veiculo_id,
         os.cliente_nome, os.cliente_cpf_cnpj, os.cliente_telefone, os.cliente_whatsapp, os.cliente_email,
         os.cliente_endereco, os.cliente_cep, os.veiculo_modelo, os.veiculo_marca, os.veiculo_ano,
         os.veiculo_cor, os.veiculo_placa, os.quilometragem, os.quilometragem_anterior || 0,

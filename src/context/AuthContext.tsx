@@ -1,8 +1,17 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import { Usuario, OficinaConfig } from '../types';
 import { UsuarioRepository, SistemaRepository, OficinaRepository } from '../services/dbRepository';
 import { extrairParametrosConvite, gerarPathLoja, gerarTokenConvite, isRotaPortalMaster, gerarPathAdminGeral } from '../utils/conviteSaaS';
 import { autenticarUsuarioComVinculo, resolverLojaAlvoPorUrl } from '../services/authAccessService';
+import { signInWithGoogle, logOutFirebase, subscribeFirebaseAuth, auth } from '../firebase';
+import {
+  bootstrapCloudSyncAfterLogin,
+  CloudSyncBootstrapResult,
+  isMasterCloudEmail,
+  pullOficinaFromCloud,
+  stopCloudSync,
+  syncAllLocalStoresToCloud,
+} from '../services/firestoreSyncService';
 
 interface AuthContextType {
   usuarioAtual: Usuario | null;
@@ -29,7 +38,16 @@ interface AuthContextType {
     identificador: string,
     senhaDigitada: string
   ) => Promise<{ sucesso: boolean; mensagem?: string; usuario?: Usuario; isPrimeiroAcesso?: boolean }>;
-  loginAdminGeral: (identificador: string, senha?: string) => Promise<{ sucesso: boolean; mensagem?: string }>;
+  loginAdminGeral: (identificador: string, senha?: string) => Promise<{ sucesso: boolean; mensagem?: string; usuario?: Usuario }>;
+  loginComGoogleNuvem: (
+    modoMaster?: boolean
+  ) => Promise<{ sucesso: boolean; mensagem?: string; usuario?: Usuario; isPrimeiroAcesso?: boolean }>;
+  sincronizarNuvemAgora: () => Promise<{ sucesso: boolean; mensagem: string }>;
+  desconectarGoogleNuvem: () => Promise<void>;
+  cloudUserEmail: string | null;
+  cloudSyncAtivo: boolean;
+  sincronizandoNuvem: boolean;
+  ultimaSincronizacaoNuvem: string | null;
   logout: () => void;
   sairAdminGeral: () => void;
   podeCancelarOS: boolean;
@@ -57,6 +75,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [carregando, setCarregando] = useState(true);
   const [isInstalado, setIsInstalado] = useState<boolean>(true);
   const [modalCadastroAdminLojaAberto, setModalCadastroAdminLojaAberto] = useState<boolean>(false);
+  const [cloudUserEmail, setCloudUserEmail] = useState<string | null>(null);
+  const [sincronizandoNuvem, setSincronizandoNuvem] = useState<boolean>(false);
+  const [ultimaSincronizacaoNuvem, setUltimaSincronizacaoNuvem] = useState<string | null>(null);
+  const autenticandoGoogleRef = useRef<boolean>(false);
 
   // Domínio oficial de produção configurado para https://auto-os-gold.vercel.app
   const DOMINIO_OFICIAL_PADRAO = 'https://auto-os-gold.vercel.app';
@@ -129,6 +151,106 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const finalizarSessaoCloud = async (
+    syncRes: CloudSyncBootstrapResult
+  ): Promise<{ sucesso: boolean; mensagem?: string; usuario?: Usuario; isPrimeiroAcesso?: boolean }> => {
+    if (syncRes.erroAcesso) {
+      await logOutFirebase().catch(() => {});
+      setCloudUserEmail(null);
+      setErroPortalLoja(syncRes.erroAcesso);
+      return { sucesso: false, mensagem: syncRes.erroAcesso };
+    }
+
+    const emailLower = syncRes.email.trim().toLowerCase();
+    setCloudUserEmail(emailLower);
+    setUltimaSincronizacaoNuvem(new Date().toISOString());
+    setErroPortalLoja(null);
+
+    // Garante/resolve o usuário correspondente no PGlite local
+    const todosUsers = await UsuarioRepository.getAll();
+    let localUser: Usuario | undefined;
+
+    if (syncRes.isMaster) {
+      localUser =
+        todosUsers.find((u) => u.perfil === 'SUPERADMIN' && u.email.toLowerCase() === emailLower) ||
+        todosUsers.find((u) => u.perfil === 'SUPERADMIN');
+
+      if (!localUser) {
+        localUser = await UsuarioRepository.create({
+          id: 'admin_master',
+          oficina_id: syncRes.resolvedOficinaId || 'oficina_matriz',
+          nome: syncRes.nome || 'Administrador Geral (Master)',
+          email: emailLower,
+          senha: 'google-cloud-auth',
+          perfil: 'SUPERADMIN',
+          ativo: true,
+        });
+      }
+    } else if (syncRes.resolvedOficinaId) {
+      localUser = todosUsers.find(
+        (u) => u.email.toLowerCase() === emailLower && u.oficina_id === syncRes.resolvedOficinaId
+      );
+      if (!localUser) {
+        localUser = await UsuarioRepository.garantirUsuarioAdmin({
+          oficina_id: syncRes.resolvedOficinaId,
+          nome: syncRes.nome,
+          email: emailLower,
+          senha: 'google-cloud-auth',
+          perfil: syncRes.perfilLocal,
+        });
+      }
+    }
+
+    if (!localUser) {
+      return {
+        sucesso: false,
+        mensagem: 'Não foi possível localizar ou criar o perfil local desta conta.',
+      };
+    }
+
+    const [usersAtualizados, oficinasAtualizadas] = await Promise.all([
+      UsuarioRepository.getAll(),
+      OficinaRepository.getAll(),
+    ]);
+    setUsuariosDisponiveis(usersAtualizados);
+    setOficinasDisponiveis(oficinasAtualizadas);
+    setIsInstalado(true);
+    setUsuarioAtual(localUser);
+    localStorage.setItem('autoos_usuario_sessao', localUser.id);
+
+    if (localUser.perfil === 'SUPERADMIN') {
+      const ofPrincipal =
+        oficinasAtualizadas.find((o) => o.id === syncRes.resolvedOficinaId) ||
+        oficinasAtualizadas[0] ||
+        null;
+      if (ofPrincipal) {
+        setOficinaAtiva(ofPrincipal);
+        localStorage.setItem('autoos_oficina_ativa_id', ofPrincipal.id);
+      }
+      setIsPortalLoja(false);
+      setIsPortalMaster(true);
+      if (typeof window !== 'undefined') {
+        window.history.replaceState({}, '', gerarPathAdminGeral());
+      }
+    } else {
+      const ofLoja =
+        oficinasAtualizadas.find((o) => o.id === localUser!.oficina_id) ||
+        oficinasAtualizadas[0] ||
+        null;
+      if (ofLoja) {
+        setOficinaAtiva(ofLoja);
+        localStorage.setItem('autoos_oficina_ativa_id', ofLoja.id);
+        setIsPortalLoja(true);
+        setIsPortalMaster(false);
+        if (typeof window !== 'undefined') {
+          window.history.replaceState({}, '', gerarPathLoja(ofLoja));
+        }
+      }
+    }
+
+    return { sucesso: true, usuario: localUser, isPrimeiroAcesso: false };
+  };
+
   const recarregarUsuarios = async () => {
     try {
       setErroPortalLoja(null);
@@ -154,49 +276,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         localStorage.removeItem('autoos_usuario_sessao');
       }
 
-      // Se temos token de convite válido (e sem conflito na URL), prepara o provisionamento em cold-start
-      if (tokenData && !resolucaoUrl.erroValidacao) {
-        try {
-          const ofGarantida = await OficinaRepository.garantirOficina({
-            id: tokenData.oid,
-            slug: tokenData.slug,
-            nome: tokenData.nome,
-            razao_social: tokenData.nome,
-            nome_fantasia: tokenData.nome,
-            email: tokenData.email,
-            whatsapp: tokenData.whatsapp,
-            telefone: tokenData.telefone,
-            cidade: tokenData.cidade,
-            estado: tokenData.uf,
-            cnpj: tokenData.cnpj,
-            plano: (tokenData.plano as any) || 'PRO',
-            limite_os_mensal: tokenData.limite || 500,
-            responsavel_nome: tokenData.resp || tokenData.adminNome,
-            responsavel_contato: tokenData.contato || tokenData.whatsapp,
-          });
-
-          await UsuarioRepository.garantirUsuarioAdmin({
-            id: tokenData.uid,
-            oficina_id: ofGarantida.id,
-            nome: tokenData.adminNome || tokenData.nome || 'Administrador da Loja',
-            email: tokenData.email,
-            senha: tokenData.senha || 'auto123',
-            telefone: tokenData.whatsapp || '',
-            perfil: tokenData.perfil || 'ADMINISTRADOR',
-          });
-        } catch (provErr: any) {
-          setErroPortalLoja(provErr?.message || 'Link de acesso inválido ou em conflito com outra loja.');
-        }
-      }
-
       let [instalado, list, oficinas] = await Promise.all([
         SistemaRepository.isInstalado(),
         UsuarioRepository.getAll(),
         OficinaRepository.getAll(),
       ]);
 
+      // Validação somente-leitura para token de convite em cold-start (sem gravar no banco antes do login)
       if (tokenData && !resolucaoUrl.erroValidacao) {
-        instalado = true;
+        const emailToken = tokenData.email.trim().toLowerCase();
+        const conflitoOutraLoja = list.find(
+          (u) => u.email.toLowerCase() === emailToken && u.oficina_id !== tokenData.oid
+        );
+        if (conflitoOutraLoja) {
+          setErroPortalLoja(
+            `Acesso negado: o e-mail "${tokenData.email}" pertence a outra loja e não pode acessar esta unidade.`
+          );
+        }
       }
 
       // Sanitização em tempo de execução para remover qualquer menção legada a Impérios Car
@@ -239,10 +335,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setOficinaAtiva(lojaAlvoUrl);
           localStorage.setItem('autoos_oficina_ativa_id', lojaAlvoUrl.id);
         } else {
+          // Em dispositivo novo na nuvem, a loja pode ainda não estar no PGlite local antes da autenticação Google.
+          // Não exibir erro prematuro antes da verificação/sincronização em nuvem.
           setOficinaAtiva(null);
-          if (!resolucaoUrl.erroValidacao) {
-            setErroPortalLoja('Loja não encontrada para este link exclusivo.');
-          }
         }
       } else if (oficinas.length > 0) {
         const salvaId = localStorage.getItem('autoos_oficina_ativa_id');
@@ -257,7 +352,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return;
       }
 
-      // Se URL explicitamente pediu login (?login=1 / ?convite=), derruba sessão anterior para exigir autenticação
+      // Se URL explicitamente pediu login (?login=1 / ?convite=), derruba sessão local anterior
       if (urlForcarLogin || tokenData) {
         setUsuarioAtual(null);
         localStorage.removeItem('autoos_usuario_sessao');
@@ -314,7 +409,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return;
       }
 
-      // Sem sessão salva -> permanece deslogado na tela de Login (nunca faz auto-login silencioso)
+      // Sem sessão salva -> permanece deslogado na tela de Login (nunca faz auto-login local silencioso)
       setUsuarioAtual(null);
     } catch (err) {
       console.error('Erro ao carregar usuários:', err);
@@ -337,6 +432,126 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   useEffect(() => {
     recarregarUsuarios();
+    if (typeof window !== 'undefined') {
+      let ativo = true;
+      const handlePopState = () => {
+        recarregarUsuarios();
+      };
+      const handleCloudUpdated = () => {
+        setUltimaSincronizacaoNuvem(new Date().toISOString());
+        void recarregarOficinas();
+        void UsuarioRepository.getAll().then(setUsuariosDisponiveis).catch(() => {});
+      };
+      window.addEventListener('popstate', handlePopState);
+      window.addEventListener('autoos:cloud-updated', handleCloudUpdated);
+
+      const unsubAuth = subscribeFirebaseAuth((fbUser) => {
+        if (!ativo) return;
+
+        // Se o login interativo via popup está em andamento, ele próprio finalizará a sessão
+        if (autenticandoGoogleRef.current) return;
+
+        if (!fbUser?.email) {
+          setCloudUserEmail(null);
+          stopCloudSync();
+          return;
+        }
+
+        const emailLower = fbUser.email.trim().toLowerCase();
+        const urlParams = new URLSearchParams(window.location.search);
+        if (urlParams.get('logout') === '1' || !fbUser.emailVerified) {
+          stopCloudSync();
+          void logOutFirebase().catch(() => {});
+          setCloudUserEmail(null);
+          return;
+        }
+
+        setCloudUserEmail(emailLower);
+
+        // Retomada automática zero-clique na nuvem ao abrir o link da loja (/loja/:slug) ou /admin
+        void (async () => {
+          setSincronizandoNuvem(true);
+          try {
+            const resolvidoUrl = await resolverLojaAlvoPorUrl();
+            if (!ativo) return;
+            if (resolvidoUrl.erroValidacao) {
+              setErroPortalLoja(resolvidoUrl.erroValidacao);
+              stopCloudSync();
+              await logOutFirebase().catch(() => {});
+              setCloudUserEmail(null);
+              return;
+            }
+
+            const portalMasterAtual = isRotaPortalMaster();
+            const portalLojaAtual = resolvidoUrl.isPortalLoja && !portalMasterAtual;
+
+            if (portalMasterAtual && !isMasterCloudEmail(emailLower)) {
+              setErroPortalLoja(
+                `Acesso negado: a conta "${emailLower}" não possui permissão de Administrador Geral (Master).`
+              );
+              stopCloudSync();
+              await logOutFirebase().catch(() => {});
+              setCloudUserEmail(null);
+              return;
+            }
+
+            if (portalLojaAtual) {
+              if (isMasterCloudEmail(emailLower)) {
+                stopCloudSync();
+                await logOutFirebase().catch(() => {});
+                setCloudUserEmail(null);
+                return;
+              }
+              const emailVinculado = (
+                resolvidoUrl.tokenData?.email ||
+                resolvidoUrl.urlEmail ||
+                ''
+              )
+                .trim()
+                .toLowerCase();
+              if (emailVinculado && emailVinculado !== emailLower) {
+                setErroPortalLoja(
+                  `Acesso negado: este link está vinculado ao usuário "${emailVinculado}".`
+                );
+                stopCloudSync();
+                await logOutFirebase().catch(() => {});
+                setCloudUserEmail(null);
+                return;
+              }
+            }
+
+            const oficinaHintId =
+              resolvidoUrl.lojaAlvo?.id ||
+              resolvidoUrl.tokenData?.oid ||
+              resolvidoUrl.urlOficina ||
+              null;
+
+            const syncRes = await bootstrapCloudSyncAfterLogin(
+              oficinaHintId,
+              resolvidoUrl.urlSlug
+            );
+            if (!ativo) return;
+
+            await finalizarSessaoCloud(syncRes);
+          } catch (e) {
+            console.warn('Aviso ao retomar sessão em nuvem automaticamente:', e);
+          } finally {
+            if (ativo) {
+              setSincronizandoNuvem(false);
+              setCarregando(false);
+            }
+          }
+        })();
+      });
+
+      return () => {
+        ativo = false;
+        window.removeEventListener('popstate', handlePopState);
+        window.removeEventListener('autoos:cloud-updated', handleCloudUpdated);
+        unsubAuth();
+        stopCloudSync();
+      };
+    }
   }, []);
 
   const trocarUsuario = (usuarioId: string) => {
@@ -355,7 +570,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const loginAdminGeral = async (identificador: string, senhaDigitada?: string): Promise<{ sucesso: boolean; mensagem?: string }> => {
+  const loginAdminGeral = async (identificador: string, senhaDigitada?: string): Promise<{ sucesso: boolean; mensagem?: string; usuario?: Usuario }> => {
     try {
       // Impede login master caso o navegador esteja travado em um link exclusivo de loja
       const { isPortalLoja: portalAtivo } = extrairParametrosConvite();
@@ -409,7 +624,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         window.history.replaceState({}, '', gerarPathAdminGeral());
       }
       await recarregarUsuarios();
-      return { sucesso: true };
+      return { sucesso: true, usuario: alvo };
     } catch (e: any) {
       return { sucesso: false, mensagem: e.message || 'Erro ao realizar login.' };
     }
@@ -465,10 +680,123 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const loginComGoogleNuvem = async (
+    modoMaster = false
+  ): Promise<{ sucesso: boolean; mensagem?: string; usuario?: Usuario; isPrimeiroAcesso?: boolean }> => {
+    setSincronizandoNuvem(true);
+    autenticandoGoogleRef.current = true;
+    try {
+      const fbUser = await signInWithGoogle();
+      const emailLower = (fbUser.email || '').trim().toLowerCase();
+      if (!emailLower || !fbUser.emailVerified) {
+        await logOutFirebase();
+        return {
+          sucesso: false,
+          mensagem: 'Sua conta Google precisa possuir um e-mail verificado.',
+        };
+      }
+
+      const resolvidoUrl = await resolverLojaAlvoPorUrl();
+      if (resolvidoUrl.erroValidacao) {
+        await logOutFirebase();
+        return { sucesso: false, mensagem: resolvidoUrl.erroValidacao };
+      }
+
+      const portalMasterAtual = modoMaster || isRotaPortalMaster();
+      const portalLojaAtual = resolvidoUrl.isPortalLoja && !portalMasterAtual;
+
+      if (portalMasterAtual && !isMasterCloudEmail(emailLower)) {
+        await logOutFirebase();
+        return {
+          sucesso: false,
+          mensagem: `Acesso negado: a conta "${emailLower}" não possui permissão de Administrador Geral (Master).`,
+        };
+      }
+
+      if (portalLojaAtual) {
+        if (isMasterCloudEmail(emailLower)) {
+          await logOutFirebase();
+          return {
+            sucesso: false,
+            mensagem: 'Este link é exclusivo para usuários da loja. Contas Master devem entrar pelo Portal Master (/admin).',
+          };
+        }
+        const emailVinculado = (resolvidoUrl.tokenData?.email || resolvidoUrl.urlEmail || '').trim().toLowerCase();
+        if (emailVinculado && emailVinculado !== emailLower) {
+          await logOutFirebase();
+          return {
+            sucesso: false,
+            mensagem: `Acesso negado: este link está vinculado ao usuário "${emailVinculado}".`,
+          };
+        }
+      }
+
+      const oficinaHintId = resolvidoUrl.lojaAlvo?.id || resolvidoUrl.tokenData?.oid || resolvidoUrl.urlOficina || null;
+      const syncRes = await bootstrapCloudSyncAfterLogin(oficinaHintId, resolvidoUrl.urlSlug);
+      return await finalizarSessaoCloud(syncRes);
+    } catch (err: any) {
+      return {
+        sucesso: false,
+        mensagem: err?.message || 'Não foi possível concluir o login Google para sincronização.',
+      };
+    } finally {
+      autenticandoGoogleRef.current = false;
+      setSincronizandoNuvem(false);
+    }
+  };
+
+  const sincronizarNuvemAgora = async (): Promise<{ sucesso: boolean; mensagem: string }> => {
+    setSincronizandoNuvem(true);
+    try {
+      if (!auth?.currentUser) {
+        const resLogin = await loginComGoogleNuvem(isSuperAdmin);
+        if (!resLogin.sucesso) {
+          return { sucesso: false, mensagem: resLogin.mensagem || 'Login Google cancelado.' };
+        }
+        return {
+          sucesso: true,
+          mensagem: 'Sincronização em nuvem ativada e dados atualizados!',
+        };
+      }
+
+      const alvoOficina = isSuperAdmin ? undefined : oficinaAtiva?.id;
+      await syncAllLocalStoresToCloud(alvoOficina);
+      if (alvoOficina) {
+        await pullOficinaFromCloud(alvoOficina);
+      } else {
+        await bootstrapCloudSyncAfterLogin(oficinaAtiva?.id || null);
+      }
+      await recarregarOficinas();
+      const users = await UsuarioRepository.getAll();
+      setUsuariosDisponiveis(users);
+      setUltimaSincronizacaoNuvem(new Date().toISOString());
+      return {
+        sucesso: true,
+        mensagem: 'Dados sincronizados com a nuvem com sucesso!',
+      };
+    } catch (err: any) {
+      return {
+        sucesso: false,
+        mensagem: err?.message || 'Erro ao sincronizar dados com a nuvem.',
+      };
+    } finally {
+      setSincronizandoNuvem(false);
+    }
+  };
+
+  const desconectarGoogleNuvem = async (): Promise<void> => {
+    stopCloudSync();
+    await logOutFirebase();
+    setCloudUserEmail(null);
+  };
+
   const logout = () => {
     const eraLojista = usuarioAtual?.perfil !== 'SUPERADMIN';
     const oficinaAtual = oficinaAtiva;
     const estavaPortalMaster = isPortalMaster || isRotaPortalMaster();
+    stopCloudSync();
+    void logOutFirebase().catch(() => {});
+    setCloudUserEmail(null);
     setUsuarioAtual(null);
     localStorage.removeItem('autoos_usuario_sessao');
     if (typeof window !== 'undefined') {
@@ -491,6 +819,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const irParaLoginGeral = () => {
     setIsPortalMaster(false);
     setIsPortalLoja(false);
+    setErroPortalLoja(null);
     if (typeof window !== 'undefined') {
       window.history.replaceState({}, '', '/');
     }
@@ -517,6 +846,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const zerarParaNovaInstalacao = async () => {
     setCarregando(true);
     try {
+      stopCloudSync();
       await SistemaRepository.zerarParaNovaInstalacao();
       setUsuarioAtual(null);
       setUsuariosDisponiveis([]);
@@ -539,6 +869,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       ? usuariosDisponiveis.find((u) => u.oficina_id === oficinaId && u.email.toLowerCase() === email.toLowerCase())
       : usuariosDisponiveis.find((u) => u.oficina_id === oficinaId && u.perfil !== 'SUPERADMIN');
 
+    stopCloudSync();
+    void logOutFirebase().catch(() => {});
+    setCloudUserEmail(null);
     localStorage.removeItem('autoos_usuario_sessao');
     setUsuarioAtual(null);
 
@@ -572,6 +905,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         url.searchParams.set('email', email);
       }
       window.history.pushState({}, '', url.toString());
+      setErroPortalLoja(null);
+      setIsPortalMaster(false);
       setIsPortalLoja(true);
     }
   };
@@ -609,6 +944,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         promoverParaSuperAdmin,
         loginUsuario,
         loginAdminGeral,
+        loginComGoogleNuvem,
+        sincronizarNuvemAgora,
+        desconectarGoogleNuvem,
+        cloudUserEmail,
+        cloudSyncAtivo: Boolean(cloudUserEmail),
+        sincronizandoNuvem,
+        ultimaSincronizacaoNuvem,
         logout,
         sairAdminGeral,
         podeCancelarOS: isAdmin,

@@ -1,0 +1,693 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // =========================================================================
+    // Baseline Zero-Trust & Utilitários Globais
+    // =========================================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn()
+        && ('email_verified' in request.auth.token)
+        && request.auth.token.email_verified == true
+        && ('email' in request.auth.token)
+        && request.auth.token.email is string
+        && request.auth.token.email.size() > 0;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOptionalString(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isRequiredString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isSuperAdmin() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        || (
+          isEmailVerified()
+          && (
+            request.auth.token.email.lower() == 'maxagencia10@gmail.com'
+            || request.auth.token.email.lower() == 'maxagencia@gmail.com'
+          )
+        )
+      );
+    }
+
+    function memberPath(oficinaId) {
+      return /databases/$(database)/documents/oficinas/$(oficinaId)/membros/$(request.auth.uid);
+    }
+
+    function isShopMember(oficinaId) {
+      return isSignedIn()
+        && isValidId(oficinaId)
+        && exists(memberPath(oficinaId))
+        && get(memberPath(oficinaId)).data.ativo == true;
+    }
+
+    function isShopAdmin(oficinaId) {
+      return isShopMember(oficinaId)
+        && get(memberPath(oficinaId)).data.perfil == 'ADMINISTRADOR';
+    }
+
+    // =========================================================================
+    // Validadores por Entidade (Esquema Estrito, Limites e Timestamps)
+    // =========================================================================
+    function isValidAdmin(uid) {
+      return incoming().keys().hasAll(['uid', 'email', 'nome', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['uid', 'email', 'nome', 'createdAt', 'updatedAt'])
+        && incoming().uid == uid
+        && isRequiredString(incoming().email, 3, 180)
+        && isRequiredString(incoming().nome, 1, 150)
+        && (resource == null
+          ? (incoming().createdAt == request.time && incoming().updatedAt == request.time)
+          : (incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time));
+    }
+
+    function isValidUser(userId) {
+      return incoming().keys().hasAll(['uid', 'email', 'nome', 'role', 'oficinaId', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['uid', 'email', 'nome', 'role', 'oficinaId', 'createdAt', 'updatedAt'])
+        && incoming().uid == userId
+        && isRequiredString(incoming().email, 3, 180)
+        && isRequiredString(incoming().nome, 1, 150)
+        && incoming().role in ['USER', 'SUPERADMIN']
+        && isOptionalString(incoming().oficinaId, 128)
+        && (resource == null
+          ? (incoming().createdAt == request.time && incoming().updatedAt == request.time)
+          : (incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time));
+    }
+
+    function isValidUserOficinaLink(linkId) {
+      return incoming().keys().hasAll(['id', 'email', 'oficinaId', 'oficinaNome', 'conviteId', 'perfil', 'ativo', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'email', 'oficinaId', 'oficinaNome', 'slug', 'conviteId', 'perfil', 'ativo', 'createdAt', 'updatedAt'])
+        && incoming().id == linkId
+        && isRequiredString(incoming().email, 3, 180)
+        && incoming().email == incoming().email.lower()
+        && isValidId(incoming().oficinaId)
+        && isRequiredString(incoming().oficinaNome, 1, 255)
+        && (!('slug' in incoming()) || isOptionalString(incoming().slug, 150))
+        && isValidId(incoming().conviteId)
+        && incoming().perfil in ['ADMINISTRADOR', 'MECANICO']
+        && incoming().ativo is bool
+        && (resource == null
+          ? (incoming().createdAt == request.time && incoming().updatedAt == request.time)
+          : (incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time));
+    }
+
+    function isValidOficina(oficinaId) {
+      return incoming().keys().hasAll(['id', 'ownerUid', 'slug', 'nome', 'status_empresa', 'plano', 'limite_os_mensal', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly([
+          'id', 'ownerUid', 'slug', 'nome', 'razao_social', 'nome_fantasia', 'cnpj',
+          'telefone', 'whatsapp', 'email', 'cep', 'logradouro', 'numero', 'complemento',
+          'bairro', 'cidade', 'estado', 'logo', 'logo_url', 'banner_cabecalho',
+          'cabecalho_fundo', 'cabecalho_logo', 'cabecalho_escritas', 'modo_cabecalho',
+          'texto_institucional', 'texto_padrao_garantia', 'texto_padrao_condicoes',
+          'condicoes_gerais', 'status_empresa', 'plano', 'limite_os_mensal',
+          'data_expiracao', 'responsavel_nome', 'responsavel_contato', 'createdAt', 'updatedAt'
+        ])
+        && incoming().id == oficinaId
+        && isRequiredString(incoming().ownerUid, 1, 128)
+        && isRequiredString(incoming().slug, 1, 150)
+        && isRequiredString(incoming().nome, 1, 255)
+        && incoming().status_empresa in ['ATIVA', 'EM_TESTE', 'BLOQUEADA', 'CANCELADA']
+        && incoming().plano in ['BRONZE', 'PRATA', 'OURO', 'PRO', 'ILIMITADO']
+        && incoming().limite_os_mensal is int
+        && incoming().limite_os_mensal >= 1
+        && incoming().limite_os_mensal <= 1000000
+        && (!('razao_social' in incoming()) || isOptionalString(incoming().razao_social, 255))
+        && (!('nome_fantasia' in incoming()) || isOptionalString(incoming().nome_fantasia, 255))
+        && (!('cnpj' in incoming()) || isOptionalString(incoming().cnpj, 40))
+        && (!('telefone' in incoming()) || isOptionalString(incoming().telefone, 40))
+        && (!('whatsapp' in incoming()) || isOptionalString(incoming().whatsapp, 40))
+        && (!('email' in incoming()) || isOptionalString(incoming().email, 180))
+        && (!('cep' in incoming()) || isOptionalString(incoming().cep, 20))
+        && (!('logradouro' in incoming()) || isOptionalString(incoming().logradouro, 255))
+        && (!('numero' in incoming()) || isOptionalString(incoming().numero, 40))
+        && (!('complemento' in incoming()) || isOptionalString(incoming().complemento, 120))
+        && (!('bairro' in incoming()) || isOptionalString(incoming().bairro, 120))
+        && (!('cidade' in incoming()) || isOptionalString(incoming().cidade, 120))
+        && (!('estado' in incoming()) || isOptionalString(incoming().estado, 10))
+        && (!('logo' in incoming()) || isOptionalString(incoming().logo, 180000))
+        && (!('logo_url' in incoming()) || isOptionalString(incoming().logo_url, 2000))
+        && (!('banner_cabecalho' in incoming()) || isOptionalString(incoming().banner_cabecalho, 180000))
+        && (!('cabecalho_fundo' in incoming()) || isOptionalString(incoming().cabecalho_fundo, 180000))
+        && (!('cabecalho_logo' in incoming()) || isOptionalString(incoming().cabecalho_logo, 180000))
+        && (!('cabecalho_escritas' in incoming()) || isOptionalString(incoming().cabecalho_escritas, 180000))
+        && (!('modo_cabecalho' in incoming()) || isOptionalString(incoming().modo_cabecalho, 40))
+        && (!('texto_institucional' in incoming()) || isOptionalString(incoming().texto_institucional, 2000))
+        && (!('texto_padrao_garantia' in incoming()) || isOptionalString(incoming().texto_padrao_garantia, 4000))
+        && (!('texto_padrao_condicoes' in incoming()) || isOptionalString(incoming().texto_padrao_condicoes, 4000))
+        && (!('condicoes_gerais' in incoming()) || isOptionalString(incoming().condicoes_gerais, 4000))
+        && (!('data_expiracao' in incoming()) || isOptionalString(incoming().data_expiracao, 50))
+        && (!('responsavel_nome' in incoming()) || isOptionalString(incoming().responsavel_nome, 150))
+        && (!('responsavel_contato' in incoming()) || isOptionalString(incoming().responsavel_contato, 100))
+        && (resource == null
+          ? (incoming().createdAt == request.time && incoming().updatedAt == request.time)
+          : (incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time));
+    }
+
+    function isValidMembro(oficinaId, memberUid) {
+      return incoming().keys().hasAll(['uid', 'oficinaId', 'email', 'nome', 'perfil', 'ativo', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['uid', 'oficinaId', 'email', 'nome', 'perfil', 'ativo', 'conviteId', 'createdAt', 'updatedAt'])
+        && incoming().uid == memberUid
+        && incoming().oficinaId == oficinaId
+        && isRequiredString(incoming().email, 3, 180)
+        && isRequiredString(incoming().nome, 1, 150)
+        && incoming().perfil in ['ADMINISTRADOR', 'MECANICO']
+        && incoming().ativo is bool
+        && (!('conviteId' in incoming()) || isOptionalString(incoming().conviteId, 128))
+        && (resource == null
+          ? (incoming().createdAt == request.time && incoming().updatedAt == request.time)
+          : (incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time));
+    }
+
+    function isValidConvite(oficinaId, conviteId) {
+      return incoming().keys().hasAll(['id', 'oficinaId', 'email', 'nome', 'perfil', 'ativo', 'claimedByUid', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'oficinaId', 'email', 'nome', 'perfil', 'ativo', 'claimedByUid', 'createdAt', 'updatedAt'])
+        && incoming().id == conviteId
+        && incoming().oficinaId == oficinaId
+        && isRequiredString(incoming().email, 3, 180)
+        && incoming().email == incoming().email.lower()
+        && isRequiredString(incoming().nome, 1, 150)
+        && incoming().perfil in ['ADMINISTRADOR', 'MECANICO']
+        && incoming().ativo is bool
+        && isOptionalString(incoming().claimedByUid, 128)
+        && (resource == null
+          ? (incoming().createdAt == request.time && incoming().updatedAt == request.time)
+          : (incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time));
+    }
+
+    function isValidUsuarioLoja(oficinaId, usuarioId) {
+      return incoming().keys().hasAll(['id', 'oficina_id', 'nome', 'email', 'perfil', 'ativo', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly([
+          'id', 'oficina_id', 'nome', 'email', 'telefone', 'cep', 'logradouro',
+          'numero', 'bairro', 'cidade', 'estado', 'perfil', 'ativo', 'createdAt', 'updatedAt'
+        ])
+        && incoming().id == usuarioId
+        && incoming().oficina_id == oficinaId
+        && isRequiredString(incoming().nome, 1, 150)
+        && isRequiredString(incoming().email, 3, 180)
+        && incoming().perfil in ['ADMINISTRADOR', 'MECANICO']
+        && incoming().ativo is bool
+        && (!('telefone' in incoming()) || isOptionalString(incoming().telefone, 40))
+        && (!('cep' in incoming()) || isOptionalString(incoming().cep, 20))
+        && (!('logradouro' in incoming()) || isOptionalString(incoming().logradouro, 255))
+        && (!('numero' in incoming()) || isOptionalString(incoming().numero, 40))
+        && (!('bairro' in incoming()) || isOptionalString(incoming().bairro, 120))
+        && (!('cidade' in incoming()) || isOptionalString(incoming().cidade, 120))
+        && (!('estado' in incoming()) || isOptionalString(incoming().estado, 10))
+        && (resource == null
+          ? (incoming().createdAt == request.time && incoming().updatedAt == request.time)
+          : (incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time));
+    }
+
+    function isValidCliente(oficinaId, clienteId) {
+      return incoming().keys().hasAll(['id', 'oficina_id', 'nome', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly([
+          'id', 'oficina_id', 'nome', 'cpf_cnpj', 'telefone', 'whatsapp', 'email',
+          'cep', 'logradouro', 'numero', 'complemento', 'bairro', 'cidade', 'estado',
+          'created_at', 'updated_at', 'createdAt', 'updatedAt'
+        ])
+        && incoming().id == clienteId
+        && incoming().oficina_id == oficinaId
+        && isRequiredString(incoming().nome, 1, 255)
+        && (!('cpf_cnpj' in incoming()) || isOptionalString(incoming().cpf_cnpj, 40))
+        && (!('telefone' in incoming()) || isOptionalString(incoming().telefone, 40))
+        && (!('whatsapp' in incoming()) || isOptionalString(incoming().whatsapp, 40))
+        && (!('email' in incoming()) || isOptionalString(incoming().email, 180))
+        && (!('cep' in incoming()) || isOptionalString(incoming().cep, 20))
+        && (!('logradouro' in incoming()) || isOptionalString(incoming().logradouro, 255))
+        && (!('numero' in incoming()) || isOptionalString(incoming().numero, 40))
+        && (!('complemento' in incoming()) || isOptionalString(incoming().complemento, 120))
+        && (!('bairro' in incoming()) || isOptionalString(incoming().bairro, 120))
+        && (!('cidade' in incoming()) || isOptionalString(incoming().cidade, 120))
+        && (!('estado' in incoming()) || isOptionalString(incoming().estado, 10))
+        && (!('created_at' in incoming()) || isOptionalString(incoming().created_at, 60))
+        && (!('updated_at' in incoming()) || isOptionalString(incoming().updated_at, 60))
+        && (resource == null
+          ? (incoming().createdAt == request.time && incoming().updatedAt == request.time)
+          : (incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time));
+    }
+
+    function isValidVeiculo(oficinaId, veiculoId) {
+      return incoming().keys().hasAll([
+          'id', 'oficina_id', 'cliente_id', 'veiculo', 'marca', 'ano', 'cor',
+          'placa', 'quilometragem', 'createdAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'id', 'oficina_id', 'cliente_id', 'cliente_nome', 'veiculo', 'marca',
+          'ano', 'cor', 'placa', 'quilometragem', 'created_at', 'updated_at',
+          'createdAt', 'updatedAt'
+        ])
+        && incoming().id == veiculoId
+        && incoming().oficina_id == oficinaId
+        && isValidId(incoming().cliente_id)
+        && isRequiredString(incoming().veiculo, 1, 150)
+        && isRequiredString(incoming().marca, 1, 100)
+        && incoming().ano is int && incoming().ano >= 1900 && incoming().ano <= 2100
+        && isRequiredString(incoming().cor, 1, 60)
+        && isRequiredString(incoming().placa, 1, 25)
+        && incoming().quilometragem is int && incoming().quilometragem >= 0 && incoming().quilometragem <= 10000000
+        && (!('cliente_nome' in incoming()) || isOptionalString(incoming().cliente_nome, 255))
+        && (!('created_at' in incoming()) || isOptionalString(incoming().created_at, 60))
+        && (!('updated_at' in incoming()) || isOptionalString(incoming().updated_at, 60))
+        && (resource == null
+          ? (incoming().createdAt == request.time && incoming().updatedAt == request.time)
+          : (incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time));
+    }
+
+    function isValidOrdemServico(oficinaId, osId) {
+      return incoming().keys().hasAll([
+          'id', 'oficina_id', 'numero', 'numero_formatado', 'data', 'hora',
+          'cliente_id', 'veiculo_id', 'cliente_nome', 'veiculo_modelo',
+          'veiculo_marca', 'veiculo_ano', 'veiculo_cor', 'veiculo_placa',
+          'quilometragem', 'reclamacao_cliente', 'subtotal', 'desconto',
+          'acrescimo', 'total', 'forma_pagamento', 'status',
+          'usuario_responsavel_nome', 'createdAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'id', 'oficina_id', 'numero', 'numero_formatado', 'data', 'hora',
+          'cliente_id', 'veiculo_id', 'cliente_nome', 'cliente_cpf_cnpj',
+          'cliente_telefone', 'cliente_whatsapp', 'cliente_email',
+          'cliente_endereco', 'cliente_cep', 'veiculo_modelo', 'veiculo_marca',
+          'veiculo_ano', 'veiculo_cor', 'veiculo_placa', 'quilometragem',
+          'quilometragem_anterior', 'reclamacao_cliente', 'diagnostico_avaliacao',
+          'itens', 'subtotal', 'desconto', 'acrescimo', 'total',
+          'forma_pagamento', 'observacoes', 'garantia', 'status',
+          'motivo_cancelamento', 'cancelado_por_usuario', 'data_cancelamento',
+          'usuario_responsavel_id', 'usuario_responsavel_nome',
+          'created_at', 'updated_at', 'createdAt', 'updatedAt'
+        ])
+        && incoming().id == osId
+        && incoming().oficina_id == oficinaId
+        && incoming().numero is int && incoming().numero >= 1 && incoming().numero <= 10000000
+        && isRequiredString(incoming().numero_formatado, 1, 40)
+        && isRequiredString(incoming().data, 4, 20)
+        && isRequiredString(incoming().hora, 2, 20)
+        && isValidId(incoming().cliente_id)
+        && isValidId(incoming().veiculo_id)
+        && isRequiredString(incoming().cliente_nome, 1, 255)
+        && isRequiredString(incoming().veiculo_modelo, 1, 150)
+        && isRequiredString(incoming().veiculo_marca, 1, 100)
+        && incoming().veiculo_ano is int && incoming().veiculo_ano >= 1900 && incoming().veiculo_ano <= 2100
+        && isRequiredString(incoming().veiculo_cor, 1, 60)
+        && isRequiredString(incoming().veiculo_placa, 1, 25)
+        && incoming().quilometragem is int && incoming().quilometragem >= 0 && incoming().quilometragem <= 10000000
+        && (!('quilometragem_anterior' in incoming()) || (incoming().quilometragem_anterior is int && incoming().quilometragem_anterior >= 0))
+        && isRequiredString(incoming().reclamacao_cliente, 1, 5000)
+        && (!('diagnostico_avaliacao' in incoming()) || isOptionalString(incoming().diagnostico_avaliacao, 5000))
+        && (!('itens' in incoming()) || (incoming().itens is list && incoming().itens.size() <= 200))
+        && incoming().subtotal is number && incoming().subtotal >= 0
+        && incoming().desconto is number && incoming().desconto >= 0
+        && incoming().acrescimo is number && incoming().acrescimo >= 0
+        && incoming().total is number && incoming().total >= 0
+        && isRequiredString(incoming().forma_pagamento, 1, 50)
+        && (!('observacoes' in incoming()) || isOptionalString(incoming().observacoes, 5000))
+        && (!('garantia' in incoming()) || isOptionalString(incoming().garantia, 5000))
+        && incoming().status in ['ABERTA', 'AGUARDANDO APROVAÇÃO', 'APROVADA', 'EM EXECUÇÃO', 'CONCLUÍDA', 'ENTREGUE', 'CANCELADA']
+        && (!('motivo_cancelamento' in incoming()) || isOptionalString(incoming().motivo_cancelamento, 2000))
+        && (!('cancelado_por_usuario' in incoming()) || isOptionalString(incoming().cancelado_por_usuario, 150))
+        && (!('data_cancelamento' in incoming()) || isOptionalString(incoming().data_cancelamento, 60))
+        && (!('usuario_responsavel_id' in incoming()) || isOptionalString(incoming().usuario_responsavel_id, 128))
+        && isRequiredString(incoming().usuario_responsavel_nome, 1, 150)
+        && (!('cliente_cpf_cnpj' in incoming()) || isOptionalString(incoming().cliente_cpf_cnpj, 40))
+        && (!('cliente_telefone' in incoming()) || isOptionalString(incoming().cliente_telefone, 40))
+        && (!('cliente_whatsapp' in incoming()) || isOptionalString(incoming().cliente_whatsapp, 40))
+        && (!('cliente_email' in incoming()) || isOptionalString(incoming().cliente_email, 180))
+        && (!('cliente_endereco' in incoming()) || isOptionalString(incoming().cliente_endereco, 400))
+        && (!('cliente_cep' in incoming()) || isOptionalString(incoming().cliente_cep, 20))
+        && (!('created_at' in incoming()) || isOptionalString(incoming().created_at, 60))
+        && (!('updated_at' in incoming()) || isOptionalString(incoming().updated_at, 60))
+        && (resource == null
+          ? (incoming().createdAt == request.time && incoming().updatedAt == request.time)
+          : (incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time));
+    }
+
+    function isValidItemOS(osId, itemId) {
+      return incoming().keys().hasAll(['id', 'os_id', 'tipo', 'descricao', 'quantidade', 'valor_unitario', 'valor_total', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'os_id', 'tipo', 'descricao', 'quantidade', 'valor_unitario', 'valor_total', 'createdAt', 'updatedAt'])
+        && incoming().id == itemId
+        && incoming().os_id == osId
+        && incoming().tipo in ['SERVICO', 'PECA']
+        && isRequiredString(incoming().descricao, 1, 300)
+        && incoming().quantidade is number && incoming().quantidade > 0 && incoming().quantidade <= 100000
+        && incoming().valor_unitario is number && incoming().valor_unitario >= 0 && incoming().valor_unitario <= 10000000
+        && incoming().valor_total is number && incoming().valor_total >= 0 && incoming().valor_total <= 100000000
+        && (resource == null
+          ? (incoming().createdAt == request.time && incoming().updatedAt == request.time)
+          : (incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time));
+    }
+
+    function isValidHistoricoStatus(osId, histId) {
+      return incoming().keys().hasAll(['id', 'os_id', 'status_anterior', 'status_novo', 'usuario_nome', 'data_hora', 'createdAt'])
+        && incoming().keys().hasOnly(['id', 'os_id', 'status_anterior', 'status_novo', 'usuario_id', 'usuario_nome', 'motivo', 'data_hora', 'createdAt'])
+        && incoming().id == histId
+        && incoming().os_id == osId
+        && isRequiredString(incoming().status_anterior, 1, 50)
+        && isRequiredString(incoming().status_novo, 1, 50)
+        && (!('usuario_id' in incoming()) || isOptionalString(incoming().usuario_id, 128))
+        && isRequiredString(incoming().usuario_nome, 1, 150)
+        && (!('motivo' in incoming()) || isOptionalString(incoming().motivo, 2000))
+        && isRequiredString(incoming().data_hora, 4, 60)
+        && incoming().createdAt == request.time;
+    }
+
+    function isValidCounter() {
+      return incoming().keys().hasAll(['nextNumero', 'updatedAt'])
+        && incoming().keys().hasOnly(['nextNumero', 'updatedAt'])
+        && incoming().nextNumero is int
+        && incoming().nextNumero >= 1
+        && incoming().nextNumero <= 10000000
+        && incoming().updatedAt == request.time;
+    }
+
+    // =========================================================================
+    // Coleções Raiz
+    // =========================================================================
+    match /test/{docId} {
+      allow get: if isSignedIn() && docId == 'connection';
+      allow list, create, update, delete: if false;
+    }
+
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isSuperAdmin());
+      allow list: if isSuperAdmin();
+      allow create: if isValidId(uid) && isSuperAdmin() && isValidAdmin(uid);
+      allow update: if isValidId(uid) && isSuperAdmin() && isValidAdmin(uid) && incoming().uid == existing().uid;
+      allow delete: if isValidId(uid) && isSuperAdmin() && uid != request.auth.uid;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isSuperAdmin());
+      allow list: if isSuperAdmin();
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUser(userId)
+        && (incoming().role == 'USER' || (incoming().role == 'SUPERADMIN' && isSuperAdmin()));
+      allow update: if isValidId(userId)
+        && isValidUser(userId)
+        && (
+          (isOwner(userId)
+            && incoming().uid == existing().uid
+            && incoming().role == existing().role
+            && incoming().diff(existing()).affectedKeys().hasOnly(['nome', 'email', 'oficinaId', 'updatedAt']))
+          || (isSuperAdmin() && incoming().uid == existing().uid)
+        );
+      allow delete: if isValidId(userId) && isSuperAdmin() && userId != request.auth.uid;
+    }
+
+    match /user_oficina_links/{linkId} {
+      allow get: if isValidId(linkId)
+        && (isSuperAdmin() || (isEmailVerified() && resource.data.email == request.auth.token.email.lower()));
+      allow list: if isSuperAdmin()
+        || (isEmailVerified() && resource.data.email == request.auth.token.email.lower());
+      allow create: if isValidId(linkId)
+        && isValidUserOficinaLink(linkId)
+        && (isSuperAdmin() || isShopAdmin(incoming().oficinaId));
+      allow update: if isValidId(linkId)
+        && isValidUserOficinaLink(linkId)
+        && incoming().oficinaId == existing().oficinaId
+        && (isSuperAdmin() || isShopAdmin(existing().oficinaId));
+      allow delete: if isValidId(linkId)
+        && (isSuperAdmin() || isShopAdmin(existing().oficinaId));
+    }
+
+    // =========================================================================
+    // Raiz Multi-Tenant de Oficinas e Subcoleções Isoladas
+    // =========================================================================
+    match /oficinas/{oficinaId} {
+      allow get: if isValidId(oficinaId) && (isSuperAdmin() || isShopMember(oficinaId));
+      allow list: if isSuperAdmin();
+      allow create: if isValidId(oficinaId)
+        && isValidOficina(oficinaId)
+        && (
+          isSuperAdmin()
+          || (
+            isEmailVerified()
+            && incoming().ownerUid == request.auth.uid
+            && !exists(/databases/$(database)/documents/oficinas/$(oficinaId))
+            && existsAfter(/databases/$(database)/documents/oficinas/$(oficinaId)/membros/$(request.auth.uid))
+            && getAfter(/databases/$(database)/documents/oficinas/$(oficinaId)/membros/$(request.auth.uid)).data.perfil == 'ADMINISTRADOR'
+          )
+        );
+      allow update: if isValidId(oficinaId)
+        && isValidOficina(oficinaId)
+        && (
+          isSuperAdmin()
+          || (
+            isShopAdmin(oficinaId)
+            && incoming().ownerUid == existing().ownerUid
+            && incoming().status_empresa == existing().status_empresa
+            && incoming().plano == existing().plano
+            && incoming().limite_os_mensal == existing().limite_os_mensal
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'nome', 'razao_social', 'nome_fantasia', 'cnpj', 'telefone', 'whatsapp',
+              'email', 'cep', 'logradouro', 'numero', 'complemento', 'bairro',
+              'cidade', 'estado', 'logo', 'logo_url', 'banner_cabecalho',
+              'cabecalho_fundo', 'cabecalho_logo', 'cabecalho_escritas', 'modo_cabecalho',
+              'texto_institucional', 'texto_padrao_garantia', 'texto_padrao_condicoes',
+              'condicoes_gerais', 'slug', 'responsavel_nome', 'responsavel_contato', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(oficinaId) && isSuperAdmin();
+
+      match /membros/{memberUid} {
+        allow get: if isValidId(oficinaId) && isValidId(memberUid)
+          && (isSuperAdmin() || isShopMember(oficinaId) || isOwner(memberUid));
+        allow list: if isValidId(oficinaId) && (isSuperAdmin() || isShopMember(oficinaId));
+        allow create: if isValidId(oficinaId) && isValidId(memberUid)
+          && isValidMembro(oficinaId, memberUid)
+          && (
+            isSuperAdmin()
+            || isShopAdmin(oficinaId)
+            || (
+              isEmailVerified()
+              && isOwner(memberUid)
+              && incoming().uid == request.auth.uid
+              && incoming().email.lower() == request.auth.token.email.lower()
+              && incoming().ativo == true
+              && (
+                (
+                  incoming().perfil == 'ADMINISTRADOR'
+                  && !exists(/databases/$(database)/documents/oficinas/$(oficinaId))
+                  && existsAfter(/databases/$(database)/documents/oficinas/$(oficinaId))
+                  && getAfter(/databases/$(database)/documents/oficinas/$(oficinaId)).data.ownerUid == request.auth.uid
+                )
+                || (
+                  ('conviteId' in incoming())
+                  && isValidId(incoming().conviteId)
+                  && exists(/databases/$(database)/documents/oficinas/$(oficinaId)/convites/$(incoming().conviteId))
+                  && get(/databases/$(database)/documents/oficinas/$(oficinaId)/convites/$(incoming().conviteId)).data.ativo == true
+                  && get(/databases/$(database)/documents/oficinas/$(oficinaId)/convites/$(incoming().conviteId)).data.email.lower() == request.auth.token.email.lower()
+                  && get(/databases/$(database)/documents/oficinas/$(oficinaId)/convites/$(incoming().conviteId)).data.perfil == incoming().perfil
+                  && getAfter(/databases/$(database)/documents/oficinas/$(oficinaId)/convites/$(incoming().conviteId)).data.claimedByUid == request.auth.uid
+                )
+              )
+            )
+          );
+        allow update: if isValidId(oficinaId) && isValidId(memberUid)
+          && isValidMembro(oficinaId, memberUid)
+          && (isSuperAdmin() || isShopAdmin(oficinaId))
+          && incoming().uid == existing().uid
+          && incoming().oficinaId == existing().oficinaId;
+        allow delete: if isValidId(oficinaId) && isValidId(memberUid)
+          && (isSuperAdmin() || (isShopAdmin(oficinaId) && memberUid != request.auth.uid));
+      }
+
+      match /convites/{conviteId} {
+        allow get: if isValidId(oficinaId) && isValidId(conviteId)
+          && (
+            isSuperAdmin()
+            || isShopAdmin(oficinaId)
+            || (isEmailVerified() && resource.data.email == request.auth.token.email.lower())
+          );
+        allow list: if isValidId(oficinaId)
+          && (
+            isSuperAdmin()
+            || isShopAdmin(oficinaId)
+            || (isEmailVerified() && resource.data.email == request.auth.token.email.lower())
+          );
+        allow create: if isValidId(oficinaId) && isValidId(conviteId)
+          && isValidConvite(oficinaId, conviteId)
+          && (isSuperAdmin() || isShopAdmin(oficinaId));
+        allow update: if isValidId(oficinaId) && isValidId(conviteId)
+          && isValidConvite(oficinaId, conviteId)
+          && incoming().id == existing().id
+          && incoming().oficinaId == existing().oficinaId
+          && (
+            isSuperAdmin()
+            || isShopAdmin(oficinaId)
+            || (
+              isEmailVerified()
+              && existing().ativo == true
+              && existing().claimedByUid == ''
+              && existing().email.lower() == request.auth.token.email.lower()
+              && incoming().diff(existing()).affectedKeys().hasOnly(['claimedByUid', 'updatedAt'])
+              && incoming().claimedByUid == request.auth.uid
+              && existsAfter(memberPath(oficinaId))
+              && getAfter(memberPath(oficinaId)).data.uid == request.auth.uid
+              && getAfter(memberPath(oficinaId)).data.perfil == existing().perfil
+            )
+          );
+        allow delete: if isValidId(oficinaId) && isValidId(conviteId)
+          && (isSuperAdmin() || isShopAdmin(oficinaId));
+      }
+
+      match /usuarios_loja/{usuarioId} {
+        allow get: if isValidId(oficinaId) && isValidId(usuarioId)
+          && (isSuperAdmin() || isShopMember(oficinaId));
+        allow list: if isValidId(oficinaId) && (isSuperAdmin() || isShopMember(oficinaId));
+        allow create: if isValidId(oficinaId) && isValidId(usuarioId)
+          && isValidUsuarioLoja(oficinaId, usuarioId)
+          && (isSuperAdmin() || isShopAdmin(oficinaId));
+        allow update: if isValidId(oficinaId) && isValidId(usuarioId)
+          && isValidUsuarioLoja(oficinaId, usuarioId)
+          && incoming().id == existing().id
+          && incoming().oficina_id == existing().oficina_id
+          && (isSuperAdmin() || isShopAdmin(oficinaId));
+        allow delete: if isValidId(oficinaId) && isValidId(usuarioId)
+          && (isSuperAdmin() || isShopAdmin(oficinaId));
+      }
+
+      match /clientes/{clienteId} {
+        allow get: if isValidId(oficinaId) && isValidId(clienteId)
+          && (isSuperAdmin() || isShopMember(oficinaId));
+        allow list: if isValidId(oficinaId) && (isSuperAdmin() || isShopMember(oficinaId));
+        allow create: if isValidId(oficinaId) && isValidId(clienteId)
+          && isValidCliente(oficinaId, clienteId)
+          && (isSuperAdmin() || isShopMember(oficinaId));
+        allow update: if isValidId(oficinaId) && isValidId(clienteId)
+          && isValidCliente(oficinaId, clienteId)
+          && incoming().id == existing().id
+          && incoming().oficina_id == existing().oficina_id
+          && (isSuperAdmin() || isShopMember(oficinaId));
+        allow delete: if isValidId(oficinaId) && isValidId(clienteId)
+          && (isSuperAdmin() || isShopAdmin(oficinaId));
+      }
+
+      match /veiculos/{veiculoId} {
+        allow get: if isValidId(oficinaId) && isValidId(veiculoId)
+          && (isSuperAdmin() || isShopMember(oficinaId));
+        allow list: if isValidId(oficinaId) && (isSuperAdmin() || isShopMember(oficinaId));
+        allow create: if isValidId(oficinaId) && isValidId(veiculoId)
+          && isValidVeiculo(oficinaId, veiculoId)
+          && (isSuperAdmin() || isShopMember(oficinaId));
+        allow update: if isValidId(oficinaId) && isValidId(veiculoId)
+          && isValidVeiculo(oficinaId, veiculoId)
+          && incoming().id == existing().id
+          && incoming().oficina_id == existing().oficina_id
+          && (isSuperAdmin() || isShopMember(oficinaId));
+        allow delete: if isValidId(oficinaId) && isValidId(veiculoId)
+          && (isSuperAdmin() || isShopAdmin(oficinaId));
+      }
+
+      match /ordens_servico/{osId} {
+        allow get: if isValidId(oficinaId) && isValidId(osId)
+          && (isSuperAdmin() || isShopMember(oficinaId));
+        allow list: if isValidId(oficinaId) && (isSuperAdmin() || isShopMember(oficinaId));
+        allow create: if isValidId(oficinaId) && isValidId(osId)
+          && isValidOrdemServico(oficinaId, osId)
+          && (isSuperAdmin() || isShopMember(oficinaId));
+        allow update: if isValidId(oficinaId) && isValidId(osId)
+          && isValidOrdemServico(oficinaId, osId)
+          && incoming().id == existing().id
+          && incoming().oficina_id == existing().oficina_id
+          && incoming().numero == existing().numero
+          && (
+            isSuperAdmin()
+            || isShopAdmin(oficinaId)
+            || (
+              isShopMember(oficinaId)
+              && !(existing().status in ['ENTREGUE', 'CANCELADA'])
+              && incoming().status != 'CANCELADA'
+            )
+          );
+        allow delete: if isValidId(oficinaId) && isValidId(osId)
+          && (isSuperAdmin() || isShopAdmin(oficinaId));
+
+        match /itens/{itemId} {
+          allow get: if isValidId(oficinaId) && isValidId(osId) && isValidId(itemId)
+            && (isSuperAdmin() || isShopMember(oficinaId));
+          allow list: if isValidId(oficinaId) && isValidId(osId)
+            && (isSuperAdmin() || isShopMember(oficinaId));
+          allow create, update: if isValidId(oficinaId) && isValidId(osId) && isValidId(itemId)
+            && isValidItemOS(osId, itemId)
+            && (
+              isSuperAdmin()
+              || isShopAdmin(oficinaId)
+              || (
+                isShopMember(oficinaId)
+                && !(get(/databases/$(database)/documents/oficinas/$(oficinaId)/ordens_servico/$(osId)).data.status in ['ENTREGUE', 'CANCELADA'])
+              )
+            );
+          allow delete: if isValidId(oficinaId) && isValidId(osId) && isValidId(itemId)
+            && (
+              isSuperAdmin()
+              || isShopAdmin(oficinaId)
+              || (
+                isShopMember(oficinaId)
+                && !(get(/databases/$(database)/documents/oficinas/$(oficinaId)/ordens_servico/$(osId)).data.status in ['ENTREGUE', 'CANCELADA'])
+              )
+            );
+        }
+
+        match /historico/{histId} {
+          allow get: if isValidId(oficinaId) && isValidId(osId) && isValidId(histId)
+            && (isSuperAdmin() || isShopMember(oficinaId));
+          allow list: if isValidId(oficinaId) && isValidId(osId)
+            && (isSuperAdmin() || isShopMember(oficinaId));
+          allow create: if isValidId(oficinaId) && isValidId(osId) && isValidId(histId)
+            && isValidHistoricoStatus(osId, histId)
+            && (isSuperAdmin() || isShopMember(oficinaId));
+          allow update: if false;
+          allow delete: if isValidId(oficinaId) && isValidId(osId) && isValidId(histId)
+            && (isSuperAdmin() || isShopAdmin(oficinaId));
+        }
+      }
+
+      match /meta/{docId} {
+        allow get: if isValidId(oficinaId) && docId == 'counters'
+          && (isSuperAdmin() || isShopMember(oficinaId));
+        allow list: if false;
+        allow create: if isValidId(oficinaId) && docId == 'counters'
+          && (isSuperAdmin() || isShopMember(oficinaId))
+          && isValidCounter();
+        allow update: if isValidId(oficinaId) && docId == 'counters'
+          && (isSuperAdmin() || isShopMember(oficinaId))
+          && isValidCounter()
+          && incoming().nextNumero >= existing().nextNumero;
+        allow delete: if false;
+      }
+    }
+
+    // Fallback final de negação explícita
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

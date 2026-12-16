@@ -22,6 +22,7 @@ import {
   wipeDatabaseClean,
 } from '../src/db/pgEngine';
 import {
+  BackupRepository,
   ClienteRepository,
   OficinaRepository,
   OrdemServicoRepository,
@@ -425,6 +426,134 @@ async function runTests() {
   assert(
     osA.oficina_id === lojaA.id && osLojaA.length === 1 && osLojaB.length === 0,
     'OrdemServicoRepository grava e filtra corretamente por oficina_id'
+  );
+
+  // -----------------------------------------------------------------------
+  // 9. Rotas Alternativas do Portal Master e Loja CANCELADA
+  // -----------------------------------------------------------------------
+  console.log('\n--- Cenário 9: Rotas Master Alternativas e Loja CANCELADA ---');
+  assert(
+    isRotaPortalMaster('/master') &&
+      isRotaPortalMaster('/admin-geral') &&
+      isRotaPortalMaster('/', '?portal=master'),
+    'Rotas /master, /admin-geral e ?portal=master são reconhecidas como Portal Master'
+  );
+
+  const lojistaNoMaster = await autenticarUsuarioComVinculo('carlos@alphamotors.com.br', 'SenhaAlpha!1', {
+    pathname: '/master',
+    search: '',
+  });
+  assert(!lojistaNoMaster.sucesso, 'Lojista tentando logar em /master é NEGADO');
+
+  await OficinaRepository.update({ ...lojaB, status_empresa: 'CANCELADA' });
+  const loginLojaCancelada = await autenticarUsuarioComVinculo('bruno@betagarage.com.br', 'SenhaBeta!2', ctxLinkB);
+  assert(
+    !loginLojaCancelada.sucesso && Boolean(loginLojaCancelada.mensagem?.includes('cancelado')),
+    'Login em loja CANCELADA é NEGADO'
+  );
+  await OficinaRepository.update({ ...lojaB, status_empresa: 'ATIVA' });
+
+  // -----------------------------------------------------------------------
+  // 10. Cold-Start com Conflito de E-mail não Deixa Loja Órfã
+  // -----------------------------------------------------------------------
+  console.log('\n--- Cenário 10: Cold-Start com Conflito Não Cria Loja Órfã ---');
+  const linkConflitoColdStart = gerarLinkExclusivoLoja({
+    baseUrl: 'https://app.autoos.test',
+    oficina: {
+      id: 'oficina_orfa_teste',
+      slug: 'oficina-orfa-teste',
+      nome: 'Oficina Órfã Teste',
+      email: 'carlos@alphamotors.com.br',
+      plano: 'PRO',
+      limite_os_mensal: 500,
+    },
+    usuario: {
+      id: 'usr_orfa_teste',
+      nome: 'Carlos Conflito',
+      email: 'carlos@alphamotors.com.br',
+      perfil: 'ADMINISTRADOR',
+    },
+    senhaCustom: 'SenhaAlpha!1',
+  });
+  const ctxConflitoCold = extrairPathAndSearch(linkConflitoColdStart);
+  const resConflito = await autenticarUsuarioComVinculo('carlos@alphamotors.com.br', 'SenhaAlpha!1', ctxConflitoCold);
+  const lojaOrfa = await OficinaRepository.getById('oficina_orfa_teste');
+  assert(
+    !resConflito.sucesso && lojaOrfa === null,
+    'Cold-start recusado por conflito de e-mail não cria loja órfã no banco'
+  );
+
+  // -----------------------------------------------------------------------
+  // 11. Backup Multi-Tenant, Restauração Atômica e SQL Dump Completo
+  // -----------------------------------------------------------------------
+  console.log('\n--- Cenário 11: Backup Multi-Tenant, Restauração Atômica e SQL Dump ---');
+  const backupJsonLojaA = JSON.parse(await BackupRepository.exportBackupJson(lojaA.id));
+  assert(
+    backupJsonLojaA.tabelas.oficina.length === 1 &&
+      backupJsonLojaA.tabelas.oficina[0].id === lojaA.id &&
+      backupJsonLojaA.tabelas.clientes.every((c: any) => c.oficina_id === lojaA.id) &&
+      backupJsonLojaA.tabelas.ordens_servico.every((o: any) => o.oficina_id === lojaA.id),
+    'BackupRepository.exportBackupJson(oficinaId) isola rigorosamente os dados da loja solicitada'
+  );
+
+  const sqlDump = await BackupRepository.exportBackupSQL();
+  assert(
+    sqlDump.includes('INSERT INTO oficina') &&
+      sqlDump.includes('INSERT INTO ordens_servico') &&
+      sqlDump.includes(lojaA.slug || '') &&
+      sqlDump.includes(lojaA.id),
+    'BackupRepository.exportBackupSQL exporta dump completo com slugs e oficina_id multi-tenant'
+  );
+
+  const backupGlobalAntes = await BackupRepository.exportBackupJson();
+  let erroRestoreCorrompido = false;
+  try {
+    const parsedCorrompido = JSON.parse(backupGlobalAntes);
+    // Força erro NOT NULL durante inserção de historico_status para testar rollback transacional
+    parsedCorrompido.tabelas.historico_status.push({
+      id: 'hist_invalido_null',
+      os_id: osA.id,
+      status_anterior: 'ABERTA',
+      status_novo: null,
+      usuario_id: adminA.id,
+      usuario_nome: null,
+      motivo: 'Teste rollback',
+      data_hora: new Date().toISOString(),
+    });
+    await BackupRepository.restoreBackupJson(JSON.stringify(parsedCorrompido));
+  } catch {
+    erroRestoreCorrompido = true;
+  }
+  const osPosRollback = await OrdemServicoRepository.getAll({ oficinaId: lojaA.id });
+  const lojaAPosRollback = await OficinaRepository.getById(lojaA.id);
+  assert(
+    erroRestoreCorrompido && osPosRollback.length === 1 && lojaAPosRollback?.slug === lojaA.slug,
+    'BackupRepository.restoreBackupJson realiza ROLLBACK integral em falha sem perder dados nem slugs'
+  );
+
+  await BackupRepository.restoreBackupJson(backupGlobalAntes);
+  const lojaAPosRestore = await OficinaRepository.getById(lojaA.id);
+  const osPosRestore = await OrdemServicoRepository.getAll({ oficinaId: lojaA.id });
+  assert(
+    lojaAPosRestore?.slug === lojaA.slug &&
+      osPosRestore.length === 1 &&
+      osPosRestore[0].oficina_id === lojaA.id,
+    'BackupRepository.restoreBackupJson preserva slug da oficina e oficina_id das OS'
+  );
+
+  // -----------------------------------------------------------------------
+  // 12. Reset Demo Preserva Conta Master (SUPERADMIN) e Slug
+  // -----------------------------------------------------------------------
+  console.log('\n--- Cenário 12: Reset Demo Preserva Conta Master e Slug ---');
+  await BackupRepository.resetarDadosIniciais();
+  const usuariosPosReset = await UsuarioRepository.getAll();
+  const masterPosReset = usuariosPosReset.find(
+    (u) => u.id === 'admin_master' && u.perfil === 'SUPERADMIN' && u.email === 'maxagencia@gmail.com'
+  );
+  const oficinaMatrizPosReset = await OficinaRepository.getById('oficina_matriz');
+  assert(
+    Boolean(masterPosReset && masterPosReset.senha === 'admin137713' && oficinaMatrizPosReset?.slug),
+    'BackupRepository.resetarDadosIniciais preserva conta Master SUPERADMIN e slug da oficina matriz'
   );
 
   await closePgEngine();

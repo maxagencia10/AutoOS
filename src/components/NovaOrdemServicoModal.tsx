@@ -344,8 +344,8 @@ export const NovaOrdemServicoModal: React.FC<NovaOrdemServicoModalProps> = ({
     try {
       const osPayload = {
         oficina_id: oficinaAtiva?.id || 'oficina_matriz',
-        numero: numeroSequencial,
-        numero_formatado: numeroFormatado,
+        numero: osParaEditar ? numeroSequencial : 0,
+        numero_formatado: osParaEditar ? numeroFormatado : '',
         data,
         hora,
         cliente_id: clienteSelecionado.id,

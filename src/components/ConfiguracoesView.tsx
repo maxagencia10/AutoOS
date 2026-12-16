@@ -44,7 +44,7 @@ interface ConfiguracoesViewProps {
 }
 
 export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onIrParaAtualizacoes, onVoltar }) => {
-  const { zerarParaNovaInstalacao, oficinaAtiva, recarregarOficinas, urlBasePublica, setUrlBasePublica } = useAuth();
+  const { zerarParaNovaInstalacao, oficinaAtiva, recarregarOficinas, urlBasePublica, setUrlBasePublica, isSuperAdmin } = useAuth();
   const { themeMode, theme, setThemeMode } = useTheme();
   const [formData, setFormData] = useState<OficinaConfig>({
     id: 'oficina_config_1',
@@ -364,7 +364,8 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onIrParaAt
         </div>
       )}
 
-      {/* Card de Acesso Rápido à Atualização do Sistema */}
+      {/* Card de Acesso Rápido à Atualização do Sistema (Exclusivo SuperAdmin) */}
+      {isSuperAdmin && (
       <div className="bg-gradient-to-r from-zinc-900 to-zinc-950 border border-red-500/30 rounded-xl p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-lg">
         <div className="space-y-1">
           <div className="flex items-center gap-2">
@@ -389,8 +390,10 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onIrParaAt
           </button>
         )}
       </div>
+      )}
 
-      {/* Card de Configuração do Domínio Oficial de Produção do Micro-SaaS */}
+      {/* Card de Configuração do Domínio Oficial de Produção do Micro-SaaS (Exclusivo SuperAdmin) */}
+      {isSuperAdmin && (
       <div className="bg-gradient-to-r from-zinc-900 to-zinc-950 border border-blue-500/40 rounded-xl p-4 sm:p-5 shadow-lg space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
@@ -438,6 +441,7 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onIrParaAt
           </p>
         </div>
       </div>
+      )}
 
       <form onSubmit={handleSalvar} className="space-y-6 text-xs sm:text-sm">
         
@@ -1074,7 +1078,8 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onIrParaAt
 
       </form>
 
-      {/* Seção de Zona de Reinicialização Limpa */}
+      {/* Seção de Zona de Reinicialização Limpa (Exclusiva SuperAdmin) */}
+      {isSuperAdmin && (
       <div className="bg-zinc-900 border border-red-950/60 rounded-xl p-5 space-y-3">
         <div className="flex items-center gap-2 text-red-400 font-bold text-sm border-b border-zinc-800 pb-2">
           <Shield className="w-4 h-4" />
@@ -1101,6 +1106,7 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ onIrParaAt
           </button>
         </div>
       </div>
+      )}
     </div>
   );
 };

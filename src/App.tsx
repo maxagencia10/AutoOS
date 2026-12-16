@@ -21,14 +21,20 @@ import { InstalacaoWizard } from './components/InstalacaoWizard';
 import { GuiaPassoAPasso } from './components/GuiaPassoAPasso';
 import { Cliente, Veiculo, OrdemServico } from './types';
 import { isRotaPortalMaster } from './utils/conviteSaaS';
+import { ErrorBoundary } from './components/ErrorBoundary';
 
 function MainApp() {
   const {
     isInstalado,
     isAutenticado,
     isSuperAdmin,
+    isAdmin,
+    isPortalLoja,
     isPortalMaster,
     carregando,
+    cloudSyncAtivo,
+    sincronizandoNuvem,
+    sincronizarNuvemAgora,
     recarregarUsuarios,
     modalCadastroAdminLojaAberto,
     setModalCadastroAdminLojaAberto,
@@ -53,16 +59,27 @@ function MainApp() {
     }
   }, [isAutenticado, isSuperAdmin, isPortalMaster]);
 
-  // Guardião de Rota: se o usuário não for Super Admin, bloqueia acesso a telas globais do Micro-SaaS
+  // Guardião de Rota: bloqueia telas SaaS para não-SUPERADMIN e telas administrativas da loja para mecânicos
   React.useEffect(() => {
     if (!isSuperAdmin && (currentTab === 'admin_geral' || currentTab === 'empresas' || currentTab === 'atualizacoes')) {
       handleSelectTab('dashboard');
+      return;
     }
-  }, [isSuperAdmin, currentTab]);
+    if (!isAdmin && (currentTab === 'usuarios' || currentTab === 'backup')) {
+      handleSelectTab('dashboard');
+    }
+  }, [isSuperAdmin, isAdmin, currentTab]);
 
   const handleSelectTab = (tab: string) => {
     // Se não for SuperAdmin, nunca permite acessar abas restritas de SaaS
     if (!isSuperAdmin && (tab === 'admin_geral' || tab === 'empresas' || tab === 'atualizacoes')) {
+      setCurrentTab('dashboard');
+      try {
+        sessionStorage.setItem('autoos_current_tab', 'dashboard');
+      } catch {}
+      return;
+    }
+    if (!isAdmin && (tab === 'usuarios' || tab === 'backup')) {
       setCurrentTab('dashboard');
       try {
         sessionStorage.setItem('autoos_current_tab', 'dashboard');
@@ -121,14 +138,14 @@ function MainApp() {
     return (
       <div className="min-h-screen bg-zinc-950 flex flex-col items-center justify-center text-zinc-400 gap-3">
         <div className="w-8 h-8 border-2 border-red-500 border-t-transparent rounded-full animate-spin" />
-        <span className="text-xs font-mono tracking-wide text-zinc-500">Inicializando AutoOS (PostgreSQL)...</span>
+        <span className="text-xs font-mono tracking-wide text-zinc-500">Carregando AutoOS e sincronizando nuvem...</span>
       </div>
     );
   }
 
   // Se o sistema ainda não foi instalado ou foi zerado para nova instalação,
-  // apresenta o assistente de instalação com opção de cadastrar administrador e oficina.
-  if (!isInstalado) {
+  // apresenta o assistente de instalação (exceto se o usuário abriu um portal exclusivo de loja)
+  if (!isInstalado && !isPortalLoja) {
     return <InstalacaoWizard onInstalacaoConcluida={() => recarregarUsuarios()} />;
   }
 
@@ -201,6 +218,25 @@ function MainApp() {
         onAbrirLoginAdmin={() => setAdminLoginModalAberto(true)}
       />
 
+      {/* Aviso discreto apenas se o acesso foi feito em modo local sem nuvem */}
+      {!cloudSyncAtivo && (
+        <div className="bg-amber-950/50 border-b border-amber-500/30 px-4 py-2 no-print">
+          <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-amber-200">
+            <span>
+              <strong>Modo Offline Local:</strong> entre com sua conta Google para manter os dados da loja sincronizados em nuvem em qualquer dispositivo.
+            </span>
+            <button
+              type="button"
+              disabled={sincronizandoNuvem}
+              onClick={() => void sincronizarNuvemAgora()}
+              className="px-3 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-[11px] transition shrink-0 cursor-pointer disabled:opacity-50"
+            >
+              {sincronizandoNuvem ? 'Conectando...' : 'Conectar Nuvem Google'}
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Conteúdo Principal */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
         {currentTab === 'dashboard' && (
@@ -262,11 +298,11 @@ function MainApp() {
           <SaasEmpresasView />
         )}
 
-        {currentTab === 'usuarios' && (
+        {currentTab === 'usuarios' && isAdmin && (
           <UsuariosView onVoltar={() => handleSelectTab('dashboard')} />
         )}
 
-        {currentTab === 'backup' && (
+        {currentTab === 'backup' && isAdmin && (
           <BackupView onVoltar={() => handleSelectTab('dashboard')} />
         )}
 
@@ -359,10 +395,12 @@ function MainApp() {
 
 export default function App() {
   return (
-    <ThemeProvider>
-      <AuthProvider>
-        <MainApp />
-      </AuthProvider>
-    </ThemeProvider>
+    <ErrorBoundary>
+      <ThemeProvider>
+        <AuthProvider>
+          <MainApp />
+        </AuthProvider>
+      </ThemeProvider>
+    </ErrorBoundary>
   );
 }

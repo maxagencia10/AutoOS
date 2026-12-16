@@ -176,7 +176,9 @@ export async function autenticarUsuarioComVinculo(
       };
     }
 
+    let criouLojaNoColdStart = false;
     if (!lojaAlvo) {
+      criouLojaNoColdStart = true;
       lojaAlvo = await OficinaRepository.garantirOficina({
         id: tokenData.oid,
         slug: tokenData.slug,
@@ -196,15 +198,26 @@ export async function autenticarUsuarioComVinculo(
       });
     }
 
-    user = await UsuarioRepository.garantirUsuarioAdmin({
-      id: tokenData.uid,
-      oficina_id: lojaAlvo.id,
-      nome: tokenData.adminNome || tokenData.nome || 'Administrador da Loja',
-      email: emailToken,
-      senha: senhaToken,
-      telefone: tokenData.whatsapp || '',
-      perfil: tokenData.perfil || 'ADMINISTRADOR',
-    });
+    try {
+      user = await UsuarioRepository.garantirUsuarioAdmin({
+        id: tokenData.uid,
+        oficina_id: lojaAlvo.id,
+        nome: tokenData.adminNome || tokenData.nome || 'Administrador da Loja',
+        email: emailToken,
+        senha: senhaToken,
+        telefone: tokenData.whatsapp || '',
+        perfil: tokenData.perfil || 'ADMINISTRADOR',
+      });
+    } catch (err) {
+      if (criouLojaNoColdStart && lojaAlvo) {
+        try {
+          await OficinaRepository.delete(lojaAlvo.id);
+        } catch {
+          // Limpeza melhor-esforço caso a criação do usuário falhe
+        }
+      }
+      throw err;
+    }
   }
 
   // Sem usuário encontrado -> NEGAR (nunca criar usuário aleatório sob demanda!)
@@ -232,18 +245,20 @@ export async function autenticarUsuarioComVinculo(
   }
 
   // Validação rigorosa de vínculo quando acessado via Link Específico de Loja
-  if (isPortalLoja && lojaAlvo) {
+  const targetOficinaId = lojaAlvo?.id || tokenData?.oid || null;
+  const targetOficinaNome = lojaAlvo?.nome || tokenData?.nome || 'Loja';
+  if (isPortalLoja && targetOficinaId) {
     if (user.perfil === 'SUPERADMIN') {
       return {
         sucesso: false,
-        mensagem: `Acesso negado: este link é exclusivo para usuários da loja "${lojaAlvo.nome}". Administradores gerais devem entrar pelo Portal Master.`,
+        mensagem: `Acesso negado: este link é exclusivo para usuários da loja "${targetOficinaNome}". Administradores gerais devem entrar pelo Portal Master.`,
       };
     }
 
-    if (user.oficina_id !== lojaAlvo.id) {
+    if (user.oficina_id !== targetOficinaId) {
       return {
         sucesso: false,
-        mensagem: `Acesso negado: este usuário pertence a outra oficina e não está autorizado na loja "${lojaAlvo.nome}". Utilize o link exclusivo da sua loja.`,
+        mensagem: `Acesso negado: este usuário pertence a outra oficina e não está autorizado na loja "${targetOficinaNome}". Utilize o link exclusivo da sua loja.`,
       };
     }
 

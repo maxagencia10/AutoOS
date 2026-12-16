@@ -109,6 +109,11 @@ export const ClientesView: React.FC<ClientesViewProps> = ({
 
   useEffect(() => {
     carregarClientes();
+    const onCloudUpdate = () => {
+      void carregarClientes();
+    };
+    window.addEventListener('autoos:cloud-updated', onCloudUpdate);
+    return () => window.removeEventListener('autoos:cloud-updated', onCloudUpdate);
   }, [search, oficinaAtiva?.id]);
 
   // Ao navegar via Busca Global para um cliente específico

@@ -190,13 +190,13 @@ export const UsuariosView: React.FC<UsuariosViewProps> = ({ onVoltar }) => {
       ? gerarLinkExclusivoLoja({ baseUrl: origin, oficina: of, usuario: u })
       : `${origin}/?login=1&oficina=${u.oficina_id || ''}&email=${encodeURIComponent(u.email)}`;
     const msg =
-      `🚗🔧 *SEU ACESSO EXCLUSIVO - AUTOOS OFICINAS*\n\n` +
-      `Olá, *${u.nome}*! Seguem os dados para acessar o sistema da oficina *${of?.nome || 'Oficina'}*:\n\n` +
-      `🌐 *Link Exclusivo da Loja (vinculado ao seu usuário):*\n${link}\n\n` +
-      `👤 *Login / E-mail:* ${u.email}\n` +
-      `🔑 *Senha:* ${u.senha || 'auto123'}\n` +
+      `🚗🔧 *SEU ACESSO EXCLUSIVO - AUTOOS OFICINAS (NUVEM)*\n\n` +
+      `Olá, *${u.nome}*! Segue o link da oficina *${of?.nome || 'Oficina'}* com carregamento automático em nuvem:\n\n` +
+      `🌐 *Link Exclusivo da Loja:*\n${link}\n\n` +
+      `📧 *Entre com seu Google:* ${u.email}\n` +
+      `🔑 *Senha Local (opcional offline):* ${u.senha || 'auto123'}\n` +
       `🛡️ *Perfil:* ${u.perfil}\n\n` +
-      `Basta abrir o link no seu navegador para utilizar o sistema!`;
+      `Abra o link no celular ou computador e clique em *"Entrar na Loja na Nuvem (Google)"* com este e-mail — todas as OS atualizam sozinhas!`;
 
     let tel = (u.telefone || of?.whatsapp || '').replace(/\D/g, '');
     if (tel && !tel.startsWith('55') && tel.length <= 11) {
@@ -215,11 +215,11 @@ export const UsuariosView: React.FC<UsuariosViewProps> = ({ onVoltar }) => {
       ? gerarLinkExclusivoLoja({ baseUrl: origin, oficina: of, usuario: u })
       : `${origin}/?login=1&oficina=${u.oficina_id || ''}&email=${encodeURIComponent(u.email)}`;
     const msg =
-      `🚗🔧 *ACESSO EXCLUSIVO AUTOOS*\n` +
+      `🚗🔧 *ACESSO EXCLUSIVO AUTOOS (NUVEM)*\n` +
       `Oficina: ${of?.nome || 'Oficina'}\n` +
       `Link Exclusivo: ${link}\n` +
-      `Login: ${u.email}\n` +
-      `Senha: ${u.senha || 'auto123'}\n` +
+      `E-mail Google: ${u.email}\n` +
+      `Senha Offline: ${u.senha || 'auto123'}\n` +
       `Perfil: ${u.perfil}`;
     navigator.clipboard.writeText(msg);
     setCopiadoId(u.id);
@@ -453,11 +453,13 @@ export const UsuariosView: React.FC<UsuariosViewProps> = ({ onVoltar }) => {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-zinc-300 font-semibold mb-1">E-mail</label>
+                  <label className="block text-zinc-300 font-semibold mb-1">
+                    E-mail Google de Acesso <span className="text-[10px] font-normal text-sky-400">(Nuvem)</span>
+                  </label>
                   <input
                     type="email"
                     required
-                    placeholder="usuario@oficina.com.br"
+                    placeholder="mecanico@gmail.com"
                     value={formData.email}
                     onChange={(e) => setFormData({ ...formData, email: e.target.value })}
                     className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-lg text-white focus:outline-none focus:border-red-500 text-xs sm:text-sm"

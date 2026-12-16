@@ -64,6 +64,11 @@ export const OrdensServicoView: React.FC<OrdensServicoViewProps> = ({
 
   useEffect(() => {
     carregarOrdens();
+    const onCloudUpdate = () => {
+      void carregarOrdens();
+    };
+    window.addEventListener('autoos:cloud-updated', onCloudUpdate);
+    return () => window.removeEventListener('autoos:cloud-updated', onCloudUpdate);
   }, [search, filtroStatus, oficinaAtiva?.id]);
 
   const handleBaixarPDFTabela = (osItem: OrdemServico) => {

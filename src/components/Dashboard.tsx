@@ -97,6 +97,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
         setPacotesPendentes(info.totalPacotes);
       }
     }).catch(() => {});
+    const onCloudUpdate = () => {
+      void carregarDados();
+    };
+    window.addEventListener('autoos:cloud-updated', onCloudUpdate);
+    return () => window.removeEventListener('autoos:cloud-updated', onCloudUpdate);
   }, [oficinaAtiva?.id]);
 
   const carregarDados = async () => {

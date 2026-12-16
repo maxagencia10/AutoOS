@@ -24,6 +24,8 @@ import {
   LogOut,
   Key,
   Store,
+  Cloud,
+  RefreshCw,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
@@ -62,10 +64,17 @@ export const Navbar: React.FC<NavbarProps> = ({
     logout,
     testarLoginLojista,
     setModalCadastroAdminLojaAberto,
+    cloudSyncAtivo,
+    sincronizandoNuvem,
+    sincronizarNuvemAgora,
   } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const [totalPacotesDisponiveis, setTotalPacotesDisponiveis] = useState<number>(0);
   const [menuMobileAberto, setMenuMobileAberto] = useState(false);
+
+  const handleSincronizarNuvem = async () => {
+    await sincronizarNuvemAgora();
+  };
 
   useEffect(() => {
     let ativo = true;
@@ -301,6 +310,27 @@ export const Navbar: React.FC<NavbarProps> = ({
               </button>
             )}
 
+            {/* Botão para ativar nuvem apenas caso o usuário tenha entrado offline */}
+            {!cloudSyncAtivo && (
+              <button
+                type="button"
+                id="btn-navbar-cloud-sync"
+                onClick={handleSincronizarNuvem}
+                disabled={sincronizandoNuvem}
+                title="Conectar conta Google para manter dados da loja em nuvem automaticamente"
+                className="hidden md:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition cursor-pointer shrink-0 disabled:opacity-50 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40"
+              >
+                {sincronizandoNuvem ? (
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin text-amber-400" />
+                ) : (
+                  <Cloud className="w-3.5 h-3.5 text-amber-400" />
+                )}
+                <span className="hidden xl:inline text-[11px]">
+                  {sincronizandoNuvem ? 'Conectando...' : 'Conectar Nuvem'}
+                </span>
+              </button>
+            )}
+
             {/* Botão Sair / Logout */}
             <button
               type="button"
@@ -331,6 +361,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         {/* Barra de Navegação Rápida Superior em Telas Menores */}
         <div className="xl:hidden flex overflow-x-auto py-1.5 gap-1 border-t border-zinc-800/80 scrollbar-none">
           {navItems.map((item) => {
+            if (item.adminOnly && !isAdmin) return null;
             const Icon = item.icon;
             const active = currentTab === item.id;
             return (
@@ -518,6 +549,22 @@ export const Navbar: React.FC<NavbarProps> = ({
               >
                 <Key className="w-4 h-4 text-amber-400" />
                 <span>Testar Login Desta Loja</span>
+              </button>
+            )}
+
+            {/* Conectar Nuvem Mobile (apenas se offline) */}
+            {!cloudSyncAtivo && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuMobileAberto(false);
+                  void handleSincronizarNuvem();
+                }}
+                disabled={sincronizandoNuvem}
+                className="w-full flex items-center justify-center gap-2 p-2.5 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-300 text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                <Cloud className="w-4 h-4 text-amber-400" />
+                <span>Conectar Nuvem Google (Automático entre Dispositivos)</span>
               </button>
             )}
 

@@ -6,6 +6,8 @@ import {
   wipeDatabaseClean,
   resetDatabase,
   getPgEngine,
+  generatePostgreSqlDump,
+  restoreFromJson,
 } from '../db/pgEngine';
 import {
   OficinaConfig,
@@ -21,6 +23,23 @@ import {
   PacoteAtualizacaoManifest,
 } from '../types';
 import { gerarSlugLoja, normalizarSlugBase } from '../utils/conviteSaaS';
+import {
+  isCloudSyncActive,
+  isApplyingCloudSync,
+  allocateNextCloudOsNumero,
+  syncPushOficina,
+  syncDeleteOficina,
+  syncPushUsuario,
+  syncDeleteUsuario,
+  syncPushCliente,
+  syncDeleteCliente,
+  syncPushVeiculo,
+  syncDeleteVeiculo,
+  syncPushOrdemServico,
+  syncPushHistoricoStatus,
+  syncDeleteOrdemServico,
+  syncAllLocalStoresToCloud,
+} from './firestoreSyncService';
 
 export const SistemaRepository = {
   /**
@@ -194,6 +213,10 @@ export const SistemaRepository = {
     };
 
     localStorage.setItem('autoos_usuario_sessao', adminId);
+
+    if (isCloudSyncActive() && !isApplyingCloudSync()) {
+      await syncPushOficina(oficinaConfig);
+    }
 
     return { adminUser, oficinaConfig };
   },
@@ -372,6 +395,10 @@ export const OficinaRepository = {
       ]
     );
 
+    if (isCloudSyncActive() && !isApplyingCloudSync()) {
+      await syncPushOficina(nova);
+    }
+
     return nova;
   },
 
@@ -488,6 +515,9 @@ export const OficinaRepository = {
         updated.id,
       ]
     );
+    if (isCloudSyncActive() && !isApplyingCloudSync()) {
+      await syncPushOficina(updated);
+    }
   },
 
   async delete(id: string): Promise<void> {
@@ -500,6 +530,10 @@ export const OficinaRepository = {
     await executeCommand('DELETE FROM clientes WHERE oficina_id = $1', [id]);
     await executeCommand('DELETE FROM usuarios WHERE oficina_id = $1', [id]);
     await executeCommand('DELETE FROM oficina WHERE id = $1', [id]);
+
+    if (isCloudSyncActive() && !isApplyingCloudSync()) {
+      await syncDeleteOficina(id);
+    }
   },
 };
 
@@ -619,7 +653,12 @@ export const UsuarioRepository = {
         user.ativo ?? true
       ]
     );
-    return (await this.getById(id))!;
+    const criado = (await this.getById(id))!;
+    if (isCloudSyncActive() && !isApplyingCloudSync() && criado.perfil !== 'SUPERADMIN') {
+      const ofRow = await OficinaRepository.getById(criado.oficina_id || 'oficina_matriz');
+      await syncPushUsuario(criado, ofRow ? { nome: ofRow.nome, slug: ofRow.slug } : undefined);
+    }
+    return criado;
   },
 
   async garantirUsuarioAdmin(dados: {
@@ -742,6 +781,16 @@ export const UsuarioRepository = {
     if (fields.length > 0) {
       values.push(id);
       await executeCommand(`UPDATE usuarios SET ${fields.join(', ')} WHERE id = $${idx}`, values);
+      if (isCloudSyncActive() && !isApplyingCloudSync()) {
+        const atualizado = await this.getById(id);
+        if (atualizado && atualizado.perfil !== 'SUPERADMIN') {
+          const ofRow = await OficinaRepository.getById(atualizado.oficina_id || 'oficina_matriz');
+          await syncPushUsuario(
+            atualizado,
+            ofRow ? { nome: ofRow.nome, slug: ofRow.slug } : undefined
+          );
+        }
+      }
     }
   },
 
@@ -754,7 +803,11 @@ export const UsuarioRepository = {
     if (parseInt(rows[0]?.count || '0', 10) <= 1) {
       throw new Error('Não é possível remover o único usuário do sistema.');
     }
+    const existente = await this.getById(id);
     await executeCommand('DELETE FROM usuarios WHERE id = $1', [id]);
+    if (isCloudSyncActive() && !isApplyingCloudSync() && existente?.oficina_id) {
+      await syncDeleteUsuario(existente.oficina_id, id);
+    }
   },
 };
 
@@ -812,7 +865,11 @@ export const ClienteRepository = {
         now,
       ]
     );
-    return (await this.getById(id))!;
+    const criado = (await this.getById(id))!;
+    if (isCloudSyncActive() && !isApplyingCloudSync()) {
+      await syncPushCliente(criado);
+    }
+    return criado;
   },
 
   async update(id: string, data: Partial<Cliente>): Promise<void> {
@@ -843,6 +900,9 @@ export const ClienteRepository = {
         id,
       ]
     );
+    if (isCloudSyncActive() && !isApplyingCloudSync()) {
+      await syncPushCliente(updated);
+    }
   },
 
   async delete(id: string): Promise<void> {
@@ -855,7 +915,11 @@ export const ClienteRepository = {
     if (parseInt(os[0]?.count || '0', 10) > 0) {
       throw new Error('Não é possível excluir cliente com histórico de Ordens de Serviço.');
     }
+    const current = await this.getById(id);
     await executeCommand('DELETE FROM clientes WHERE id = $1', [id]);
+    if (isCloudSyncActive() && !isApplyingCloudSync() && current?.oficina_id) {
+      await syncDeleteCliente(current.oficina_id, id);
+    }
   },
 };
 
@@ -936,7 +1000,12 @@ export const VeiculoRepository = {
         now,
       ]
     );
-    return (await this.getById(id))!;
+    const criado = (await this.getById(id))!;
+    if (isCloudSyncActive() && !isApplyingCloudSync()) {
+      const cli = await ClienteRepository.getById(criado.cliente_id);
+      await syncPushVeiculo(criado, cli?.oficina_id || 'oficina_matriz');
+    }
+    return criado;
   },
 
   async update(id: string, data: Partial<Veiculo>): Promise<void> {
@@ -973,6 +1042,10 @@ export const VeiculoRepository = {
         id,
       ]
     );
+    if (isCloudSyncActive() && !isApplyingCloudSync()) {
+      const cli = await ClienteRepository.getById(updated.cliente_id);
+      await syncPushVeiculo(updated, cli?.oficina_id || 'oficina_matriz');
+    }
   },
 
   async updateKm(id: string, newKm: number): Promise<void> {
@@ -980,6 +1053,13 @@ export const VeiculoRepository = {
       `UPDATE veiculos SET quilometragem = $1, updated_at = $2 WHERE id = $3`,
       [Number(newKm), new Date().toISOString(), id]
     );
+    if (isCloudSyncActive() && !isApplyingCloudSync()) {
+      const atualizado = await this.getById(id);
+      if (atualizado) {
+        const cli = await ClienteRepository.getById(atualizado.cliente_id);
+        await syncPushVeiculo(atualizado, cli?.oficina_id || 'oficina_matriz');
+      }
+    }
   },
 
   async delete(id: string): Promise<void> {
@@ -987,7 +1067,14 @@ export const VeiculoRepository = {
     if (parseInt(os[0]?.count || '0', 10) > 0) {
       throw new Error('Não é possível excluir veículo que possui Ordens de Serviço vinculadas.');
     }
+    const current = await this.getById(id);
     await executeCommand('DELETE FROM veiculos WHERE id = $1', [id]);
+    if (isCloudSyncActive() && !isApplyingCloudSync() && current) {
+      const cli = await ClienteRepository.getById(current.cliente_id);
+      if (cli?.oficina_id) {
+        await syncDeleteVeiculo(cli.oficina_id, id);
+      }
+    }
   },
 };
 
@@ -1087,14 +1174,29 @@ export const OrdemServicoRepository = {
   async create(data: Omit<OrdemServico, 'id' | 'created_at' | 'updated_at'>): Promise<OrdemServico> {
     const id = 'os_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
     const now = new Date().toISOString();
+    const oficinaTargetId = data.oficina_id || 'oficina_matriz';
 
+    let cloudAllocatedNum: number | null = null;
+    if ((!data.numero || data.numero <= 0) && isCloudSyncActive() && !isApplyingCloudSync()) {
+      const localMaxRows = await executeQuery<{ max_num: number | null }>(
+        'SELECT MAX(numero) as max_num FROM ordens_servico'
+      );
+      cloudAllocatedNum = await allocateNextCloudOsNumero(
+        oficinaTargetId,
+        Number(localMaxRows[0]?.max_num || 0)
+      );
+    }
+
+    let createdHistId = '';
     await executeTransaction(async (tx) => {
       // 1. Obtenção atômica e com trava do próximo número da OS caso não informado ou duplicável
-      let num = data.numero;
+      let num = cloudAllocatedNum || data.numero;
       let numFormatado = data.numero_formatado;
       if (!num || num <= 0) {
         const rows = await tx.query<{ max_num: number | null }>('SELECT MAX(numero) as max_num FROM ordens_servico');
         num = (rows[0]?.max_num || 0) + 1;
+        numFormatado = `OS Nº ${String(num).padStart(6, '0')}`;
+      } else if (cloudAllocatedNum) {
         numFormatado = `OS Nº ${String(num).padStart(6, '0')}`;
       }
 
@@ -1182,6 +1284,7 @@ export const OrdemServicoRepository = {
 
       // Registra histórico
       const histId = 'hist_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
+      createdHistId = histId;
       await tx.command(
         `INSERT INTO historico_status (id, os_id, status_anterior, status_novo, usuario_id, usuario_nome, motivo)
          VALUES ($1, $2, $3, $4, $5, $6, $7)`,
@@ -1189,7 +1292,21 @@ export const OrdemServicoRepository = {
       );
     });
 
-    return (await this.getById(id))!;
+    const osCriada = (await this.getById(id))!;
+    if (isCloudSyncActive() && !isApplyingCloudSync()) {
+      await syncPushOrdemServico(osCriada);
+      await syncPushHistoricoStatus(osCriada.oficina_id || oficinaTargetId, {
+        id: createdHistId,
+        os_id: id,
+        status_anterior: 'INÍCIO',
+        status_novo: osCriada.status,
+        usuario_id: osCriada.usuario_responsavel_id || 'user_admin',
+        usuario_nome: osCriada.usuario_responsavel_nome,
+        motivo: 'Criação da Ordem de Serviço',
+        data_hora: now,
+      });
+    }
+    return osCriada;
   },
 
   async update(id: string, data: Partial<OrdemServico>): Promise<OrdemServico> {
@@ -1253,15 +1370,23 @@ export const OrdemServicoRepository = {
       }
     });
 
-    return (await this.getById(id))!;
+    const osAtualizada = (await this.getById(id))!;
+    if (isCloudSyncActive() && !isApplyingCloudSync()) {
+      await syncPushOrdemServico(osAtualizada);
+    }
+    return osAtualizada;
   },
 
   async delete(id: string): Promise<void> {
+    const current = await this.getById(id);
     await executeTransaction(async (tx) => {
       await tx.command('DELETE FROM historico_status WHERE os_id = $1', [id]);
       await tx.command('DELETE FROM itens_os WHERE os_id = $1', [id]);
       await tx.command('DELETE FROM ordens_servico WHERE id = $1', [id]);
     });
+    if (isCloudSyncActive() && !isApplyingCloudSync() && current?.oficina_id) {
+      await syncDeleteOrdemServico(current.oficina_id, id);
+    }
   },
 
   async updateStatus(
@@ -1275,6 +1400,7 @@ export const OrdemServicoRepository = {
     if (!current) throw new Error('OS não encontrada');
 
     const now = new Date().toISOString();
+    let statusHistId = '';
     await executeTransaction(async (tx) => {
       if (novoStatus === 'CANCELADA') {
         await tx.command(
@@ -1289,6 +1415,7 @@ export const OrdemServicoRepository = {
       }
 
       const histId = 'hist_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
+      statusHistId = histId;
       await tx.command(
         `INSERT INTO historico_status (id, os_id, status_anterior, status_novo, usuario_id, usuario_nome, motivo)
          VALUES ($1, $2, $3, $4, $5, $6, $7)`,
@@ -1296,7 +1423,21 @@ export const OrdemServicoRepository = {
       );
     });
 
-    return (await this.getById(id))!;
+    const osAtualizada = (await this.getById(id))!;
+    if (isCloudSyncActive() && !isApplyingCloudSync()) {
+      await syncPushOrdemServico(osAtualizada);
+      await syncPushHistoricoStatus(osAtualizada.oficina_id || 'oficina_matriz', {
+        id: statusHistId,
+        os_id: id,
+        status_anterior: current.status,
+        status_novo: novoStatus,
+        usuario_id: usuarioId,
+        usuario_nome: usuarioNome,
+        motivo,
+        data_hora: now,
+      });
+    }
+    return osAtualizada;
   },
 
   async cancelar(
@@ -1312,6 +1453,7 @@ export const OrdemServicoRepository = {
     if (!current) throw new Error('OS não encontrada');
 
     const now = new Date().toISOString();
+    let cancelHistId = '';
     await executeTransaction(async (tx) => {
       await tx.command(
         `UPDATE ordens_servico SET
@@ -1325,12 +1467,30 @@ export const OrdemServicoRepository = {
       );
 
       const histId = 'hist_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
+      cancelHistId = histId;
       await tx.command(
         `INSERT INTO historico_status (id, os_id, status_anterior, status_novo, usuario_id, usuario_nome, motivo)
          VALUES ($1, $2, $3, $4, $5, $6, $7)`,
         [histId, id, current.status, 'CANCELADA', usuarioId, usuarioNome, `Cancelamento formal: ${motivo.trim()}`]
       );
     });
+
+    if (isCloudSyncActive() && !isApplyingCloudSync()) {
+      const osAtualizada = await this.getById(id);
+      if (osAtualizada) {
+        await syncPushOrdemServico(osAtualizada);
+        await syncPushHistoricoStatus(osAtualizada.oficina_id || 'oficina_matriz', {
+          id: cancelHistId,
+          os_id: id,
+          status_anterior: current.status,
+          status_novo: 'CANCELADA',
+          usuario_id: usuarioId,
+          usuario_nome: usuarioNome,
+          motivo: `Cancelamento formal: ${motivo.trim()}`,
+          data_hora: now,
+        });
+      }
+    }
   },
 
   async registrarHistorico(
@@ -1342,11 +1502,27 @@ export const OrdemServicoRepository = {
     motivo = ''
   ): Promise<void> {
     const histId = 'hist_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
+    const now = new Date().toISOString();
     await executeCommand(
       `INSERT INTO historico_status (id, os_id, status_anterior, status_novo, usuario_id, usuario_nome, motivo)
        VALUES ($1, $2, $3, $4, $5, $6, $7)`,
       [histId, osId, statusAnterior, statusNovo, usuarioId, usuarioNome, motivo]
     );
+    if (isCloudSyncActive() && !isApplyingCloudSync()) {
+      const os = await this.getById(osId);
+      if (os) {
+        await syncPushHistoricoStatus(os.oficina_id || 'oficina_matriz', {
+          id: histId,
+          os_id: osId,
+          status_anterior: statusAnterior,
+          status_novo: statusNovo,
+          usuario_id: usuarioId,
+          usuario_nome: usuarioNome,
+          motivo,
+          data_hora: now,
+        });
+      }
+    }
   },
 
   async getHistoricoByOsId(osId: string): Promise<HistoricoStatus[]> {
@@ -1416,19 +1592,43 @@ export const OrdemServicoRepository = {
 };
 
 export const BackupRepository = {
-  async exportBackupJson(): Promise<string> {
-    const oficina = await executeQuery('SELECT * FROM oficina');
-    const usuarios = await executeQuery('SELECT * FROM usuarios');
-    const clientes = await executeQuery('SELECT * FROM clientes');
-    const veiculos = await executeQuery('SELECT * FROM veiculos');
-    const ordens = await executeQuery('SELECT * FROM ordens_servico');
-    const itens = await executeQuery('SELECT * FROM itens_os');
-    const historico = await executeQuery('SELECT * FROM historico_status');
+  async exportBackupJson(oficinaId?: string): Promise<string> {
+    const oficina = oficinaId
+      ? await executeQuery('SELECT * FROM oficina WHERE id = $1', [oficinaId])
+      : await executeQuery('SELECT * FROM oficina');
+    const usuarios = oficinaId
+      ? await executeQuery("SELECT * FROM usuarios WHERE oficina_id = $1 AND perfil != 'SUPERADMIN'", [oficinaId])
+      : await executeQuery('SELECT * FROM usuarios');
+    const clientes = oficinaId
+      ? await executeQuery('SELECT * FROM clientes WHERE oficina_id = $1', [oficinaId])
+      : await executeQuery('SELECT * FROM clientes');
+    const veiculos = oficinaId
+      ? await executeQuery(
+          'SELECT v.* FROM veiculos v JOIN clientes c ON c.id = v.cliente_id WHERE c.oficina_id = $1',
+          [oficinaId]
+        )
+      : await executeQuery('SELECT * FROM veiculos');
+    const ordens = oficinaId
+      ? await executeQuery('SELECT * FROM ordens_servico WHERE oficina_id = $1', [oficinaId])
+      : await executeQuery('SELECT * FROM ordens_servico');
+    const itens = oficinaId
+      ? await executeQuery(
+          'SELECT i.* FROM itens_os i JOIN ordens_servico o ON o.id = i.os_id WHERE o.oficina_id = $1',
+          [oficinaId]
+        )
+      : await executeQuery('SELECT * FROM itens_os');
+    const historico = oficinaId
+      ? await executeQuery(
+          'SELECT h.* FROM historico_status h JOIN ordens_servico o ON o.id = h.os_id WHERE o.oficina_id = $1',
+          [oficinaId]
+        )
+      : await executeQuery('SELECT * FROM historico_status');
 
     const backupData = {
       versao: '1.0',
       banco: 'PostgreSQL PGlite',
       data_backup: new Date().toISOString(),
+      escopo_oficina_id: oficinaId || 'GLOBAL',
       tabelas: {
         oficina,
         usuarios,
@@ -1444,246 +1644,132 @@ export const BackupRepository = {
   },
 
   async exportBackupSQL(): Promise<string> {
-    const jsonString = await this.exportBackupJson();
-    const data = JSON.parse(jsonString);
-    const lines: string[] = [
-      '-- =========================================================================',
-      '-- AUTOOS - DUMP DO BANCO DE DADOS POSTGRESQL',
-      `-- Data do Backup: ${data.data_backup}`,
-      '-- =========================================================================\n',
-      'BEGIN;\n',
-    ];
-
-    // Clientes
-    for (const c of data.tabelas.clientes) {
-      lines.push(
-        `INSERT INTO clientes (id, oficina_id, nome, cpf_cnpj, telefone, whatsapp, email, cep, logradouro, numero, complemento, bairro, cidade, estado, created_at, updated_at) VALUES ('${c.id}', '${c.oficina_id}', '${(c.nome || '').replace(/'/g, "''")}', '${c.cpf_cnpj || ''}', '${c.telefone || ''}', '${c.whatsapp || ''}', '${c.email || ''}', '${c.cep || ''}', '${(c.logradouro || '').replace(/'/g, "''")}', '${c.numero || ''}', '${c.complemento || ''}', '${c.bairro || ''}', '${c.cidade || ''}', '${c.estado || ''}', '${c.created_at}', '${c.updated_at}') ON CONFLICT (id) DO UPDATE SET nome = EXCLUDED.nome;`
-      );
-    }
-
-    // Veiculos
-    for (const v of data.tabelas.veiculos) {
-      lines.push(
-        `INSERT INTO veiculos (id, cliente_id, veiculo, marca, ano, cor, placa, quilometragem, created_at, updated_at) VALUES ('${v.id}', '${v.cliente_id}', '${(v.veiculo || '').replace(/'/g, "''")}', '${v.marca || ''}', ${v.ano || 2020}, '${v.cor || ''}', '${v.placa || ''}', ${v.quilometragem || 0}, '${v.created_at}', '${v.updated_at}') ON CONFLICT (id) DO NOTHING;`
-      );
-    }
-
-    lines.push('\nCOMMIT;\n');
-    return lines.join('\n');
+    return await generatePostgreSqlDump();
   },
 
   async restoreBackupJson(jsonString: string): Promise<void> {
-    const data = JSON.parse(jsonString);
-    if (!data.tabelas) {
+    const parsed = JSON.parse(jsonString);
+    const tabelas =
+      parsed?.tabelas ||
+      parsed?.data ||
+      (parsed?.oficina || parsed?.clientes ? parsed : null);
+
+    if (!tabelas || (!tabelas.oficina && !tabelas.clientes)) {
       throw new Error('Formato de arquivo de backup inválido.');
     }
 
-    const { oficina, usuarios, clientes, veiculos, ordens_servico, itens_os, historico_status } = data.tabelas;
-
-    // Limpa tabelas na ordem de chave estrangeira
-    await executeCommand('DELETE FROM historico_status');
-    await executeCommand('DELETE FROM itens_os');
-    await executeCommand('DELETE FROM ordens_servico');
-    await executeCommand('DELETE FROM veiculos');
-    await executeCommand('DELETE FROM clientes');
-    if (usuarios && usuarios.length > 0) {
-      await executeCommand('DELETE FROM usuarios');
+    await restoreFromJson({ data: tabelas });
+    if (isCloudSyncActive() && !isApplyingCloudSync()) {
+      await syncAllLocalStoresToCloud();
     }
-    if (oficina && oficina.length > 0) {
-      await executeCommand('DELETE FROM oficina');
-    }
+  },
 
-    // Restaura oficina
-    if (oficina && oficina.length > 0) {
-      for (const o of oficina) {
-        await executeCommand(
-          `INSERT INTO oficina (id, nome, razao_social, nome_fantasia, cnpj, telefone, whatsapp, email, cep, logradouro, numero, complemento, bairro, cidade, estado, logo, texto_institucional, texto_padrao_garantia, texto_padrao_condicoes)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
-          [
-            o.id, o.nome, o.razao_social, o.nome_fantasia, o.cnpj, o.telefone, o.whatsapp, o.email,
-            o.cep, o.logradouro, o.numero, o.complemento, o.bairro, o.cidade, o.estado, o.logo || '',
-            o.texto_institucional || '', o.texto_padrao_garantia, o.texto_padrao_condicoes || '',
-          ]
-        );
-      }
-    }
+  async resetarDadosIniciais(): Promise<void> {
+    const { SEED_OFICINA, SEED_USUARIOS, SEED_CLIENTES, SEED_VEICULOS, SEED_ORDENS_SERVICO } = await import('../db/initialData');
 
-    // Restaura usuários
-    if (usuarios && usuarios.length > 0) {
-      for (const u of usuarios) {
-        await executeCommand(
+    await executeTransaction(async (tx) => {
+      await tx.exec(`
+        DELETE FROM itens_os;
+        DELETE FROM historico_status;
+        DELETE FROM ordens_servico;
+        DELETE FROM veiculos;
+        DELETE FROM clientes;
+        DELETE FROM usuarios;
+        DELETE FROM oficina;
+      `);
+
+      await tx.command(
+        `INSERT INTO oficina (
+          id, nome, razao_social, nome_fantasia, cnpj, telefone, whatsapp, email,
+          cep, logradouro, numero, complemento, bairro, cidade, estado, logo,
+          texto_institucional, texto_padrao_garantia, texto_padrao_condicoes, slug
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)`,
+        [
+          SEED_OFICINA.id, SEED_OFICINA.nome, SEED_OFICINA.razao_social, SEED_OFICINA.nome_fantasia,
+          SEED_OFICINA.cnpj, SEED_OFICINA.telefone, SEED_OFICINA.whatsapp, SEED_OFICINA.email,
+          SEED_OFICINA.cep, SEED_OFICINA.logradouro, SEED_OFICINA.numero, SEED_OFICINA.complemento,
+          SEED_OFICINA.bairro, SEED_OFICINA.cidade, SEED_OFICINA.estado, SEED_OFICINA.logo || '',
+          SEED_OFICINA.texto_institucional, SEED_OFICINA.texto_padrao_garantia, SEED_OFICINA.texto_padrao_condicoes,
+          SEED_OFICINA.slug || 'oficina-matriz',
+        ]
+      );
+
+      // Preserva a conta Master (SUPERADMIN) padrão
+      await tx.command(
+        `INSERT INTO usuarios (id, oficina_id, nome, email, senha, perfil, ativo, telefone)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         ON CONFLICT (id) DO NOTHING`,
+        [
+          'admin_master',
+          SEED_OFICINA.id,
+          'Administrador Geral (Master)',
+          'maxagencia@gmail.com',
+          'admin137713',
+          'SUPERADMIN',
+          true,
+          '(11) 96944-0424',
+        ]
+      );
+
+      for (const u of SEED_USUARIOS) {
+        await tx.command(
           `INSERT INTO usuarios (id, oficina_id, nome, email, senha, perfil, ativo)
-           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-          [u.id, u.oficina_id || 'oficina_matriz', u.nome, u.email, u.senha || '123', u.perfil, u.ativo ?? true]
+           VALUES ($1, $2, $3, $4, $5, $6, $7)
+           ON CONFLICT (id) DO NOTHING`,
+          [u.id, u.oficina_id, u.nome, u.email, u.senha, u.perfil, u.ativo]
         );
       }
-    }
 
-    // Restaura clientes
-    if (clientes && clientes.length > 0) {
-      for (const c of clientes) {
-        await executeCommand(
-          `INSERT INTO clientes (id, oficina_id, nome, cpf_cnpj, telefone, whatsapp, email, cep, logradouro, numero, complemento, bairro, cidade, estado, created_at, updated_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
-          [
-            c.id, c.oficina_id || 'oficina_matriz', c.nome, c.cpf_cnpj || '', c.telefone || '',
-            c.whatsapp || '', c.email || '', c.cep || '', c.logradouro || '', c.numero || '',
-            c.complemento || '', c.bairro || '', c.cidade || '', c.estado || '', c.created_at || new Date().toISOString(),
-            c.updated_at || new Date().toISOString(),
-          ]
+      for (const c of SEED_CLIENTES) {
+        await tx.command(
+          `INSERT INTO clientes (id, oficina_id, nome, cpf_cnpj, telefone, whatsapp, email, cep, logradouro, numero, complemento, bairro, cidade, estado)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+          [c.id, c.oficina_id, c.nome, c.cpf_cnpj, c.telefone, c.whatsapp, c.email, c.cep, c.logradouro, c.numero, c.complemento, c.bairro, c.cidade, c.estado]
         );
       }
-    }
 
-    // Restaura veículos
-    if (veiculos && veiculos.length > 0) {
-      for (const v of veiculos) {
-        await executeCommand(
-          `INSERT INTO veiculos (id, cliente_id, veiculo, marca, ano, cor, placa, quilometragem, created_at, updated_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-          [
-            v.id, v.cliente_id, v.veiculo, v.marca, Number(v.ano), v.cor, v.placa,
-            Number(v.quilometragem), v.created_at || new Date().toISOString(), v.updated_at || new Date().toISOString(),
-          ]
+      for (const v of SEED_VEICULOS) {
+        await tx.command(
+          `INSERT INTO veiculos (id, cliente_id, veiculo, marca, ano, cor, placa, quilometragem)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+          [v.id, v.cliente_id, v.veiculo, v.marca, v.ano, v.cor, v.placa, v.quilometragem]
         );
       }
-    }
 
-    // Restaura ordens_servico
-    if (ordens_servico && ordens_servico.length > 0) {
-      for (const os of ordens_servico) {
-        await executeCommand(
+      for (const os of SEED_ORDENS_SERVICO) {
+        await tx.command(
           `INSERT INTO ordens_servico (
-            id, numero, numero_formatado, data, hora, cliente_id, veiculo_id,
+            id, oficina_id, numero, numero_formatado, data, hora, cliente_id, veiculo_id,
             cliente_nome, cliente_cpf_cnpj, cliente_telefone, cliente_whatsapp, cliente_email,
             cliente_endereco, cliente_cep, veiculo_modelo, veiculo_marca, veiculo_ano,
             veiculo_cor, veiculo_placa, quilometragem, quilometragem_anterior,
             reclamacao_cliente, diagnostico_avaliacao, subtotal, desconto, acrescimo,
             total, forma_pagamento, observacoes, garantia, status,
-            usuario_responsavel_id, usuario_responsavel_nome, created_at, updated_at,
-            motivo_cancelamento, cancelado_por_usuario, data_cancelamento
+            usuario_responsavel_id, usuario_responsavel_nome
           ) VALUES (
             $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
-            $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32,
-            $33, $34, $35, $36, $37, $38
+            $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34
           )`,
           [
-            os.id, Number(os.numero), os.numero_formatado, os.data, os.hora, os.cliente_id, os.veiculo_id,
+            os.id, os.oficina_id || SEED_OFICINA.id, os.numero, os.numero_formatado, os.data, os.hora, os.cliente_id, os.veiculo_id,
             os.cliente_nome, os.cliente_cpf_cnpj, os.cliente_telefone, os.cliente_whatsapp, os.cliente_email,
-            os.cliente_endereco, os.cliente_cep, os.veiculo_modelo, os.veiculo_marca, Number(os.veiculo_ano),
-            os.veiculo_cor, os.veiculo_placa, Number(os.quilometragem), Number(os.quilometragem_anterior || 0),
-            os.reclamacao_cliente, os.diagnostico_avaliacao, Number(os.subtotal), Number(os.desconto), Number(os.acrescimo),
-            Number(os.total), os.forma_pagamento, os.observacoes, os.garantia, os.status,
-            os.usuario_responsavel_id, os.usuario_responsavel_nome, os.created_at, os.updated_at,
-            os.motivo_cancelamento || null, os.cancelado_por_usuario || null, os.data_cancelamento || null,
+            os.cliente_endereco, os.cliente_cep, os.veiculo_modelo, os.veiculo_marca, os.veiculo_ano,
+            os.veiculo_cor, os.veiculo_placa, os.quilometragem, os.quilometragem_anterior,
+            os.reclamacao_cliente, os.diagnostico_avaliacao, os.subtotal, os.desconto, os.acrescimo,
+            os.total, os.forma_pagamento, os.observacoes, os.garantia, os.status,
+            os.usuario_responsavel_id, os.usuario_responsavel_nome,
           ]
         );
+
+        for (const it of os.itens) {
+          await tx.command(
+            `INSERT INTO itens_os (id, os_id, tipo, descricao, quantidade, valor_unitario, valor_total)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+            [it.id, os.id, it.tipo, it.descricao, it.quantidade, it.valor_unitario, it.valor_total]
+          );
+        }
       }
-    }
-
-    // Restaura itens_os
-    if (itens_os && itens_os.length > 0) {
-      for (const it of itens_os) {
-        await executeCommand(
-          `INSERT INTO itens_os (id, os_id, tipo, descricao, quantidade, valor_unitario, valor_total)
-           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-          [it.id, it.os_id, it.tipo, it.descricao, Number(it.quantidade), Number(it.valor_unitario), Number(it.valor_total)]
-        );
-      }
-    }
-
-    // Restaura historico_status
-    if (historico_status && historico_status.length > 0) {
-      for (const h of historico_status) {
-        await executeCommand(
-          `INSERT INTO historico_status (id, os_id, status_anterior, status_novo, usuario_id, usuario_nome, motivo, data_hora)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-          [h.id, h.os_id, h.status_anterior, h.status_novo, h.usuario_id, h.usuario_nome, h.motivo || '', h.data_hora]
-        );
-      }
-    }
-  },
-
-  async resetarDadosIniciais(): Promise<void> {
-    await executeCommand('DELETE FROM historico_status');
-    await executeCommand('DELETE FROM itens_os');
-    await executeCommand('DELETE FROM ordens_servico');
-    await executeCommand('DELETE FROM veiculos');
-    await executeCommand('DELETE FROM clientes');
-    await executeCommand('DELETE FROM usuarios');
-    await executeCommand('DELETE FROM oficina');
-
-    // Carrega dados iniciais padrão
-    const { SEED_OFICINA, SEED_USUARIOS, SEED_CLIENTES, SEED_VEICULOS, SEED_ORDENS_SERVICO } = await import('../db/initialData');
-
-    await executeCommand(
-      `INSERT INTO oficina (id, nome, razao_social, nome_fantasia, cnpj, telefone, whatsapp, email, cep, logradouro, numero, complemento, bairro, cidade, estado, logo, texto_institucional, texto_padrao_garantia, texto_padrao_condicoes)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
-      [
-        SEED_OFICINA.id, SEED_OFICINA.nome, SEED_OFICINA.razao_social, SEED_OFICINA.nome_fantasia,
-        SEED_OFICINA.cnpj, SEED_OFICINA.telefone, SEED_OFICINA.whatsapp, SEED_OFICINA.email,
-        SEED_OFICINA.cep, SEED_OFICINA.logradouro, SEED_OFICINA.numero, SEED_OFICINA.complemento,
-        SEED_OFICINA.bairro, SEED_OFICINA.cidade, SEED_OFICINA.estado, SEED_OFICINA.logo,
-        SEED_OFICINA.texto_institucional, SEED_OFICINA.texto_padrao_garantia, SEED_OFICINA.texto_padrao_condicoes,
-      ]
-    );
-
-    for (const u of SEED_USUARIOS) {
-      await executeCommand(
-        `INSERT INTO usuarios (id, oficina_id, nome, email, senha, perfil, ativo) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-        [u.id, u.oficina_id, u.nome, u.email, u.senha, u.perfil, u.ativo]
-      );
-    }
-
-    for (const c of SEED_CLIENTES) {
-      await executeCommand(
-        `INSERT INTO clientes (id, oficina_id, nome, cpf_cnpj, telefone, whatsapp, email, cep, logradouro, numero, complemento, bairro, cidade, estado)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
-        [c.id, c.oficina_id, c.nome, c.cpf_cnpj, c.telefone, c.whatsapp, c.email, c.cep, c.logradouro, c.numero, c.complemento, c.bairro, c.cidade, c.estado]
-      );
-    }
-
-    for (const v of SEED_VEICULOS) {
-      await executeCommand(
-        `INSERT INTO veiculos (id, cliente_id, veiculo, marca, ano, cor, placa, quilometragem)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-        [v.id, v.cliente_id, v.veiculo, v.marca, v.ano, v.cor, v.placa, v.quilometragem]
-      );
-    }
-
-    for (const os of SEED_ORDENS_SERVICO) {
-      await executeCommand(
-        `INSERT INTO ordens_servico (
-          id, numero, numero_formatado, data, hora, cliente_id, veiculo_id,
-          cliente_nome, cliente_cpf_cnpj, cliente_telefone, cliente_whatsapp, cliente_email,
-          cliente_endereco, cliente_cep, veiculo_modelo, veiculo_marca, veiculo_ano,
-          veiculo_cor, veiculo_placa, quilometragem, quilometragem_anterior,
-          reclamacao_cliente, diagnostico_avaliacao, subtotal, desconto, acrescimo,
-          total, forma_pagamento, observacoes, garantia, status,
-          usuario_responsavel_id, usuario_responsavel_nome
-        ) VALUES (
-          $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
-          $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33
-        )`,
-        [
-          os.id, os.numero, os.numero_formatado, os.data, os.hora, os.cliente_id, os.veiculo_id,
-          os.cliente_nome, os.cliente_cpf_cnpj, os.cliente_telefone, os.cliente_whatsapp, os.cliente_email,
-          os.cliente_endereco, os.cliente_cep, os.veiculo_modelo, os.veiculo_marca, os.veiculo_ano,
-          os.veiculo_cor, os.veiculo_placa, os.quilometragem, os.quilometragem_anterior,
-          os.reclamacao_cliente, os.diagnostico_avaliacao, os.subtotal, os.desconto, os.acrescimo,
-          os.total, os.forma_pagamento, os.observacoes, os.garantia, os.status,
-          os.usuario_responsavel_id, os.usuario_responsavel_nome,
-        ]
-      );
-
-      for (const it of os.itens) {
-        await executeCommand(
-          `INSERT INTO itens_os (id, os_id, tipo, descricao, quantidade, valor_unitario, valor_total)
-           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-          [it.id, os.id, it.tipo, it.descricao, it.quantidade, it.valor_unitario, it.valor_total]
-        );
-      }
-    }
+    });
   },
 };
 

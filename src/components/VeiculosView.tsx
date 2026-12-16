@@ -78,6 +78,11 @@ export const VeiculosView: React.FC<VeiculosViewProps> = ({
 
   useEffect(() => {
     carregarDados();
+    const onCloudUpdate = () => {
+      void carregarDados();
+    };
+    window.addEventListener('autoos:cloud-updated', onCloudUpdate);
+    return () => window.removeEventListener('autoos:cloud-updated', onCloudUpdate);
   }, [search, oficinaAtiva?.id]);
 
   // Ao navegar via Busca Global para um veículo específico

@@ -16,6 +16,7 @@ import {
   ArrowLeft,
   Server,
   Building2,
+  Cloud,
 } from 'lucide-react';
 import {
   BackupRepository,
@@ -32,7 +33,16 @@ interface BackupViewProps {
 }
 
 export const BackupView: React.FC<BackupViewProps> = ({ onVoltar }) => {
-  const { zerarParaNovaInstalacao } = useAuth();
+  const {
+    zerarParaNovaInstalacao,
+    isSuperAdmin,
+    oficinaAtiva,
+    cloudSyncAtivo,
+    cloudUserEmail,
+    sincronizandoNuvem,
+    sincronizarNuvemAgora,
+    desconectarGoogleNuvem,
+  } = useAuth();
   const [stats, setStats] = useState({
     clientes: 0,
     veiculos: 0,
@@ -49,14 +59,15 @@ export const BackupView: React.FC<BackupViewProps> = ({ onVoltar }) => {
     carregarEstatisticas();
     const salvo = localStorage.getItem('autoos_ultimo_backup');
     if (salvo) setUltimoBackup(salvo);
-  }, []);
+  }, [oficinaAtiva?.id, isSuperAdmin]);
 
   const carregarEstatisticas = async () => {
     try {
+      const escopoOficinaId = isSuperAdmin ? undefined : oficinaAtiva?.id;
       const [c, v, o] = await Promise.all([
-        ClienteRepository.getAll(),
-        VeiculoRepository.getAll(),
-        OrdemServicoRepository.getAll(),
+        ClienteRepository.getAll('', escopoOficinaId),
+        VeiculoRepository.getAll('', escopoOficinaId),
+        OrdemServicoRepository.getAll({ oficinaId: escopoOficinaId }),
       ]);
       setStats({
         clientes: c.length,
@@ -73,7 +84,8 @@ export const BackupView: React.FC<BackupViewProps> = ({ onVoltar }) => {
     setMensagemSucesso('');
     setMensagemErro('');
     try {
-      const jsonString = await BackupRepository.exportBackupJson();
+      const escopoOficinaId = isSuperAdmin ? undefined : oficinaAtiva?.id;
+      const jsonString = await BackupRepository.exportBackupJson(escopoOficinaId);
       const blob = new Blob([jsonString], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -239,6 +251,63 @@ export const BackupView: React.FC<BackupViewProps> = ({ onVoltar }) => {
         </div>
       </div>
 
+      {/* Nuvem Automática entre Dispositivos */}
+      <div className="bg-zinc-900 border border-sky-800/50 rounded-xl p-5 space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2 text-white font-bold text-sm">
+              <Cloud className="w-4 h-4 text-sky-400" />
+              <span>
+                {cloudSyncAtivo
+                  ? 'Nuvem Automática em Tempo Real Ativa'
+                  : 'Nuvem Automática entre Dispositivos'}
+              </span>
+            </div>
+            <p className="text-xs text-zinc-400 leading-relaxed">
+              {cloudSyncAtivo
+                ? `Conectado à nuvem como ${cloudUserEmail}. Todas as criações, edições e OS são salvas e carregadas automaticamente de qualquer dispositivo.`
+                : 'Entre com sua conta Google para manter clientes, veículos e ordens de serviço 100% em nuvem em qualquer computador ou celular.'}
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={sincronizandoNuvem || carregando}
+              onClick={async () => {
+                setMensagemSucesso('');
+                setMensagemErro('');
+                const res = await sincronizarNuvemAgora();
+                if (res.sucesso) {
+                  await carregarEstatisticas();
+                  setMensagemSucesso(res.mensagem);
+                } else {
+                  setMensagemErro(res.mensagem);
+                }
+              }}
+              className="flex items-center gap-2 px-4 py-2.5 bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold rounded-lg shadow transition cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`w-4 h-4 ${sincronizandoNuvem ? 'animate-spin' : ''}`} />
+              <span>
+                {sincronizandoNuvem
+                  ? 'Atualizando...'
+                  : cloudSyncAtivo
+                  ? 'Reverificar Nuvem'
+                  : 'Conectar com Google'}
+              </span>
+            </button>
+            {cloudSyncAtivo && (
+              <button
+                type="button"
+                onClick={() => void desconectarGoogleNuvem()}
+                className="px-3 py-2.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-semibold rounded-lg border border-zinc-700 cursor-pointer"
+              >
+                Desconectar
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
       {/* Seção de Exportação (Backup Manual - Section 31) */}
       <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-5 space-y-4">
         <div className="flex items-center gap-2 text-white font-bold text-sm border-b border-zinc-800 pb-2">
@@ -260,19 +329,22 @@ export const BackupView: React.FC<BackupViewProps> = ({ onVoltar }) => {
             <span>Exportar Backup Estruturado (.JSON)</span>
           </button>
 
-          <button
-            onClick={handleExportarSQL}
-            disabled={carregando}
-            className="flex items-center gap-2 px-4 py-2.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-semibold rounded-lg transition border border-zinc-700 disabled:opacity-50"
-          >
-            <FileCode className="w-4 h-4 text-zinc-400" />
-            <span>Exportar Script SQL (.SQL Dump)</span>
-          </button>
+          {isSuperAdmin && (
+            <button
+              onClick={handleExportarSQL}
+              disabled={carregando}
+              className="flex items-center gap-2 px-4 py-2.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-semibold rounded-lg transition border border-zinc-700 disabled:opacity-50"
+            >
+              <FileCode className="w-4 h-4 text-zinc-400" />
+              <span>Exportar Script SQL (.SQL Dump)</span>
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Seção de Restauração (Section 32) */}
-      <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-5 space-y-4">
+      {/* Seção de Restauração Global (Exclusiva SuperAdmin) */}
+      {isSuperAdmin && (
+        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-5 space-y-4">
         <div className="flex items-center gap-2 text-white font-bold text-sm border-b border-zinc-800 pb-2">
           <Upload className="w-4 h-4 text-red-500" />
           <span>2. Restaurar Backup a partir de Arquivo</span>
@@ -298,9 +370,11 @@ export const BackupView: React.FC<BackupViewProps> = ({ onVoltar }) => {
             />
           </label>
         </div>
-      </div>
+        </div>
+      )}
 
-      {/* Guia de Migração para Hospedagem Padrão (Micro-SaaS) */}
+      {/* Guia de Migração para Hospedagem Padrão (Micro-SaaS - Exclusivo SuperAdmin) */}
+      {isSuperAdmin && (
       <div className="bg-gradient-to-br from-zinc-900 via-zinc-900 to-zinc-950 border border-emerald-500/30 rounded-xl p-5 space-y-3">
         <div className="flex items-center gap-2 text-emerald-400 font-bold text-sm border-b border-zinc-800 pb-2">
           <Server className="w-4 h-4 text-emerald-400" />
@@ -330,8 +404,10 @@ export const BackupView: React.FC<BackupViewProps> = ({ onVoltar }) => {
           </div>
         </div>
       </div>
+      )}
 
-      {/* Seção de Manutenção e Zerar Sistema para Nova Instalação */}
+      {/* Seção de Manutenção e Zerar Sistema para Nova Instalação (Exclusiva SuperAdmin) */}
+      {isSuperAdmin && (
       <div className="bg-zinc-900 border border-red-950/50 rounded-xl p-5 space-y-4">
         <div className="flex items-center gap-2 text-red-400 font-bold text-sm border-b border-zinc-800 pb-2">
           <ShieldAlert className="w-4 h-4" />
@@ -365,6 +441,7 @@ export const BackupView: React.FC<BackupViewProps> = ({ onVoltar }) => {
           </button>
         </div>
       </div>
+      )}
 
       {/* Modal de Confirmação para Zerar Sistema */}
       {modalZerarAberto && (

@@ -157,8 +157,9 @@ export const SaasEmpresasView: React.FC = () => {
           setAdminAcesso(admin);
         }
       }
-    } catch (e) {
+    } catch (e: any) {
       console.error('Erro ao carregar acesso:', e);
+      alert(e?.message || 'Erro ao carregar dados de acesso desta loja.');
     } finally {
       setCarregandoAcesso(false);
     }
@@ -181,30 +182,37 @@ export const SaasEmpresasView: React.FC = () => {
     const resp = emp.responsavel_nome ? `Olá, *${emp.responsavel_nome}*!` : 'Olá!';
 
     return (
-      `🚗🔧 *ACESSO LIBERADO - AUTOOS OFICINAS*\n\n` +
+      `🚗🔧 *ACESSO LIBERADO - AUTOOS OFICINAS (NUVEM)*\n\n` +
       `${resp} O sistema de gestão e Ordem de Serviço da sua oficina *${emp.nome}* já está liberado e ativo no Plano *${emp.plano || 'PRO'}*!\n\n` +
-      `🌐 *Link Exclusivo da Loja (vinculado ao seu usuário):*\n${link}\n\n` +
-      `👤 *Seu E-mail / Usuário:* ${emailUsar}\n` +
-      `🔑 *Sua Senha Inicial:* ${senhaUsar}\n\n` +
+      `🌐 *Link Exclusivo da Loja (abre em qualquer dispositivo com seus dados em nuvem):*\n${link}\n\n` +
+      `📧 *E-mail Google Autorizado:* ${emailUsar}\n` +
+      `🔑 *Senha Local (opcional para uso offline):* ${senhaUsar}\n\n` +
       `📋 *Como Acessar:*\n` +
       `1. Abra o link exclusivo acima no seu celular ou computador.\n` +
-      `2. Este link é vinculado especificamente à sua loja e ao seu usuário.\n` +
-      `3. Digite sua senha para entrar e logo em seguida confirme os dados do seu cadastro de administrador e da oficina.\n` +
-      `4. Pronto! Você já pode cadastrar clientes, veículos e emitir Ordens de Serviço completas!\n\n` +
-      `Qualquer dúvida estamos à disposição!`
+      `2. Clique em *"Entrar na Loja na Nuvem (Google)"* usando o e-mail *${emailUsar}*.\n` +
+      `3. Pronto! Todos os clientes, veículos e Ordens de Serviço ficam salvos na nuvem e atualizam automaticamente em qualquer máquina ou celular!`
     );
   };
 
   const handleCopiarLink = (empId: string, emailUsar?: string) => {
     const emp = empresas.find(e => e.id === empId) || (empresaAcesso?.id === empId ? empresaAcesso : null);
-    let link = '';
-    if (emp) {
-      link = gerarLinkLoja(emp, adminAcesso, novaSenhaInput || undefined);
-    } else {
-      const origin = urlBasePublica || (typeof window !== 'undefined' ? window.location.origin : 'https://auto-os-gold.vercel.app');
-      const emailParam = emailUsar ? `&email=${encodeURIComponent(emailUsar)}` : '';
-      link = `${origin}/?login=1&oficina=${empId}${emailParam}`;
+    if (!emp) {
+      alert('Selecione uma loja válida para copiar o link exclusivo.');
+      return;
     }
+    const usuarioAlvo =
+      adminAcesso ||
+      (emailUsar
+        ? ({
+            id: `usr_${emp.id}`,
+            oficina_id: emp.id,
+            nome: emp.responsavel_nome || emp.nome,
+            email: emailUsar,
+            perfil: 'ADMINISTRADOR',
+            ativo: true,
+          } as Usuario)
+        : null);
+    const link = gerarLinkLoja(emp, usuarioAlvo, novaSenhaInput || undefined);
     navigator.clipboard.writeText(link);
     setCopiadoLink(true);
     setTimeout(() => setCopiadoLink(false), 2500);
@@ -717,7 +725,7 @@ export const SaasEmpresasView: React.FC = () => {
                       </span>
                     </div>
                     <p className="text-[11px] text-zinc-400 leading-tight">
-                      O sistema criará automaticamente o usuário administrador e gerará a mensagem com o link para envio no WhatsApp.
+                      Cadastre o e-mail Google do lojista para ele entrar em nuvem de qualquer máquina/celular com sincronização automática.
                     </p>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                       <div>
@@ -734,12 +742,12 @@ export const SaasEmpresasView: React.FC = () => {
                       </div>
                       <div>
                         <label className="block text-[11px] font-semibold text-zinc-300 mb-1">
-                          E-mail de Login *
+                          E-mail Google de Acesso *
                         </label>
                         <input
                           type="email"
                           required={!empresaEdicao}
-                          placeholder={email || 'login@oficina.com.br'}
+                          placeholder={email || 'dono@gmail.com'}
                           value={adminEmail}
                           onChange={(e) => setAdminEmail(e.target.value)}
                           className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-white focus:border-red-500 focus:outline-none"
