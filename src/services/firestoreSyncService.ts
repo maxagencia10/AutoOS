@@ -1364,7 +1364,7 @@ export async function bootstrapCloudSyncAfterLogin(
     throw new Error('Sessão Google não encontrada.');
   }
   if (!info.emailVerified || !info.email) {
-    throw new Error('Sua conta Google precisa ter um e-mail verificado para sincronização.');
+    throw new Error('Sua conta precisa ter um e-mail verificado para sincronização em nuvem.');
   }
 
   // 1. Garante perfil /users/{uid} e /admins/{uid} se Master

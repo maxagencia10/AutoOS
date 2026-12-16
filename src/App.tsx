@@ -109,6 +109,7 @@ function MainApp() {
 
   // Modal de Login do Administrador Geral (Master SaaS)
   const [adminLoginModalAberto, setAdminLoginModalAberto] = useState(false);
+  const [erroNuvemBanner, setErroNuvemBanner] = useState<string | null>(null);
 
   const abrirTour = (etapaInicial: number = 1) => {
     const etapa = etapaInicial > 0 ? etapaInicial : 1;
@@ -221,18 +222,42 @@ function MainApp() {
       {/* Aviso discreto apenas se o acesso foi feito em modo local sem nuvem */}
       {!cloudSyncAtivo && (
         <div className="bg-amber-950/50 border-b border-amber-500/30 px-4 py-2 no-print">
-          <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-amber-200">
-            <span>
-              <strong>Modo Offline Local:</strong> entre com sua conta Google para manter os dados da loja sincronizados em nuvem em qualquer dispositivo.
-            </span>
-            <button
-              type="button"
-              disabled={sincronizandoNuvem}
-              onClick={() => void sincronizarNuvemAgora()}
-              className="px-3 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-[11px] transition shrink-0 cursor-pointer disabled:opacity-50"
-            >
-              {sincronizandoNuvem ? 'Conectando...' : 'Conectar Nuvem Google'}
-            </button>
+          <div className="max-w-7xl mx-auto flex flex-col gap-1.5">
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-amber-200">
+              <span>
+                <strong>Modo Offline Local:</strong> conecte na nuvem para manter os dados sincronizados em qualquer dispositivo.
+              </span>
+              <div className="flex items-center gap-2 shrink-0">
+                {isSuperAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => setAdminLoginModalAberto(true)}
+                    className="px-3 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-amber-300 border border-amber-500/40 font-semibold text-[11px] transition cursor-pointer"
+                  >
+                    Nuvem (E-mail/Senha)
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={sincronizandoNuvem}
+                  onClick={async () => {
+                    setErroNuvemBanner(null);
+                    const res = await sincronizarNuvemAgora();
+                    if (!res.sucesso) {
+                      setErroNuvemBanner(res.mensagem);
+                    }
+                  }}
+                  className="px-3 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-[11px] transition shrink-0 cursor-pointer disabled:opacity-50"
+                >
+                  {sincronizandoNuvem ? 'Conectando...' : 'Conectar Nuvem Google'}
+                </button>
+              </div>
+            </div>
+            {erroNuvemBanner && (
+              <p className="text-[11px] text-red-300 bg-red-950/60 border border-red-800/70 rounded-lg px-2.5 py-1.5">
+                {erroNuvemBanner}
+              </p>
+            )}
           </div>
         </div>
       )}

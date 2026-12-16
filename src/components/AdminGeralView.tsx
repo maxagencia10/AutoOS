@@ -38,6 +38,7 @@ import { SaasEmpresasView } from './SaasEmpresasView';
 import { UsuariosView } from './UsuariosView';
 import { gerarLinkExclusivoLoja, gerarLinkAdminGeral } from '../utils/conviteSaaS';
 import { UsuarioRepository } from '../services/dbRepository';
+import { updateCloudUserPassword } from '../firebase';
 import { formatPhone } from '../utils/formatters';
 
 interface AdminGeralViewProps {
@@ -138,12 +139,21 @@ export const AdminGeralView: React.FC<AdminGeralViewProps> = ({ onVoltarParaOfic
         telefone: masterTelefone.trim(),
         ...(senhaNovaLimpa ? { senha: senhaNovaLimpa } : {}),
       });
+      let avisoNuvem = '';
+      if (senhaNovaLimpa && senhaNovaLimpa.length >= 6) {
+        const resNuvem = await updateCloudUserPassword(senhaNovaLimpa);
+        if (resNuvem.updated) {
+          avisoNuvem = ' (sincronizada também com o login em nuvem)';
+        } else if (resNuvem.reason) {
+          avisoNuvem = ` (local atualizada; na nuvem: ${resNuvem.reason})`;
+        }
+      }
       await recarregarUsuarios();
       setMasterNovaSenha('');
       setMasterConfirmarSenha('');
       setSucessoMaster(
         senhaNovaLimpa
-          ? `Credenciais do Usuário Master atualizadas! Novo login: ${emailLimpo} (senha alterada).`
+          ? `Credenciais do Usuário Master atualizadas! Novo login: ${emailLimpo}${avisoNuvem}.`
           : `Dados do Usuário Master atualizados para ${emailLimpo}.`
       );
     } catch (err: any) {

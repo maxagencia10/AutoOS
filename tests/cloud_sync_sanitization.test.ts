@@ -231,6 +231,22 @@ testar('AuthContext realiza retomada automática em nuvem e não exibe erro fals
   );
 });
 
+testar('AuthContext e telas Master suportam autenticação em nuvem via E-mail/Senha exigindo emailVerified', () => {
+  const authSource = fs.readFileSync('src/context/AuthContext.tsx', 'utf8');
+  const modalSource = fs.readFileSync('src/components/AdminLoginModal.tsx', 'utf8');
+  const loginSource = fs.readFileSync('src/components/LoginView.tsx', 'utf8');
+
+  assert.equal(authSource.includes('signInWithEmailPasswordCloud(emailParaNuvem, senhaLimpa)'), true);
+  assert.equal(authSource.includes('if (!fbUser.emailVerified)'), true);
+  assert.equal(authSource.includes('if (!isMasterCloudEmail(fbEmailLower))'), true);
+  assert.equal(authSource.includes('erroEnvioVerificacao = translateFirebaseAuthError(sendErr)'), true);
+  assert.equal(authSource.includes('linkPasswordToCurrentCloudUser(emailLower, senhaParaVincular)'), true);
+  assert.equal(modalSource.includes('loginAdminGeral(identificador, senha, tentarNuvem)'), true);
+  assert.equal(modalSource.includes('reenviarVerificacaoNuvem(identificador, senha)'), true);
+  assert.equal(loginSource.includes('loginAdminGeral(idUsar, senha, tentarNuvem)'), true);
+  assert.equal(loginSource.includes('reenviarVerificacaoNuvem(identificador, senha)'), true);
+});
+
 console.log(`\nResumo Cloud Sync Payload Tests: ${passou} PASSOU | ${falhou} FALHOU`);
 if (falhou > 0) {
   process.exit(1);

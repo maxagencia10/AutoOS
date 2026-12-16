@@ -16,6 +16,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { Usuario } from '../types';
 import { extrairParametrosConvite, DadosConviteLoja } from '../utils/conviteSaaS';
+import { isMasterCloudEmail } from '../services/firestoreSyncService';
 
 interface LoginViewProps {
   onLoginSucesso?: (usuario: Usuario, isPrimeiroAcesso?: boolean) => void;
@@ -26,8 +27,11 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSucesso, onIrParaAd
   const {
     loginUsuario,
     loginAdminGeral,
+    enviarRedefinicaoSenhaNuvem,
+    reenviarVerificacaoNuvem,
     loginComGoogleNuvem,
     sincronizandoNuvem,
+    usuariosDisponiveis,
     oficinasDisponiveis,
     oficinaAtiva,
     selecionarOficina,
@@ -40,10 +44,13 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSucesso, onIrParaAd
   const [identificador, setIdentificador] = useState('');
   const [senha, setSenha] = useState('');
   const [mostrarSenha, setMostrarSenha] = useState(false);
-  const [mostrarLoginLocal, setMostrarLoginLocal] = useState(false);
+  const [mostrarLoginLocal, setMostrarLoginLocal] = useState(() => isPortalMaster);
   const [carregando, setCarregando] = useState(false);
   const [erro, setErro] = useState('');
   const [sucessoMsg, setSucessoMsg] = useState('');
+  const [podeRedefinirSenha, setPodeRedefinirSenha] = useState(false);
+  const [precisaVerificarEmail, setPrecisaVerificarEmail] = useState(false);
+  const [avisoVerificacao, setAvisoVerificacao] = useState('');
 
   // Identifica parâmetros da URL (/loja/:slug, ?oficina=ID, ?email=EMAIL, ?convite=TOKEN)
   const [oficinaUrlNome, setOficinaUrlNome] = useState<string | null>(null);
@@ -61,8 +68,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSucesso, onIrParaAd
         setOficinaUrlNome(null);
         setOficinaUrlSlug(null);
         setEmailVinculadoLink(null);
-        setErro('');
-        setSucessoMsg('');
+        setMostrarLoginLocal(true);
         return;
       }
 
@@ -106,8 +112,6 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSucesso, onIrParaAd
           setIsAcessoLojistaConvite(false);
           setOficinaUrlNome(null);
           setOficinaUrlSlug(null);
-          setErro('');
-          setSucessoMsg('');
         }
       }
     }
@@ -119,8 +123,113 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSucesso, onIrParaAd
     }
   }, [erroPortalLoja]);
 
+  const executarLoginMaster = async (tentarNuvem: boolean) => {
+    const idUsar = identificador.trim();
+    if (!idUsar) {
+      setErro('Informe seu e-mail de administrador.');
+      return;
+    }
+    if (!senha.trim()) {
+      setErro('Informe sua senha de acesso.');
+      return;
+    }
+
+    setCarregando(true);
+    setErro('');
+    setSucessoMsg('');
+    setPodeRedefinirSenha(false);
+    setPrecisaVerificarEmail(false);
+    setAvisoVerificacao('');
+
+    try {
+      const resMaster = await loginAdminGeral(idUsar, senha, tentarNuvem);
+      if (resMaster.sucesso && resMaster.usuario) {
+        setSucessoMsg(
+          tentarNuvem
+            ? 'Acesso Master em nuvem autorizado! Abrindo Administração Geral...'
+            : 'Acesso offline local autorizado! Abrindo Administração Geral...'
+        );
+        const masterUser = resMaster.usuario;
+        setTimeout(() => {
+          if (onLoginSucesso) {
+            onLoginSucesso(masterUser, false);
+          }
+        }, 350);
+      } else {
+        setPodeRedefinirSenha(Boolean(resMaster.podeRedefinirSenha));
+        if (resMaster.precisaVerificarEmail) {
+          setPrecisaVerificarEmail(true);
+          setAvisoVerificacao(resMaster.mensagem || 'Confirme o link de verificação enviado ao seu e-mail.');
+        } else {
+          setErro(resMaster.mensagem || 'Credenciais inválidas para o Administrador Geral.');
+        }
+      }
+    } catch (err: any) {
+      setErro(err.message || 'Erro ao processar login.');
+    } finally {
+      setCarregando(false);
+    }
+  };
+
+  const handleEnviarRedefinicao = async () => {
+    setCarregando(true);
+    setErro('');
+    setSucessoMsg('');
+    setAvisoVerificacao('');
+    try {
+      const res = await enviarRedefinicaoSenhaNuvem(identificador);
+      if (res.sucesso) {
+        setSucessoMsg(res.mensagem);
+      } else {
+        setErro(res.mensagem);
+      }
+    } finally {
+      setCarregando(false);
+    }
+  };
+
+  const handleReenviarVerificacao = async () => {
+    setCarregando(true);
+    setErro('');
+    setSucessoMsg('');
+    setAvisoVerificacao('');
+    try {
+      const res = await reenviarVerificacaoNuvem(identificador, senha);
+      if (res.sucesso) {
+        setSucessoMsg(res.mensagem);
+        if (res.alreadyVerified) {
+          setPrecisaVerificarEmail(false);
+        }
+      } else {
+        if (res.precisaGoogleOuReset) {
+          setPodeRedefinirSenha(true);
+        }
+        setErro(res.mensagem);
+      }
+    } finally {
+      setCarregando(false);
+    }
+  };
+
+  const idNormalizado = identificador.trim().toLowerCase();
+  const isIdentificadorMaster =
+    !isAcessoLojistaConvite &&
+    !isPortalLojaContext &&
+    (isPortalMaster ||
+      isMasterCloudEmail(idNormalizado) ||
+      usuariosDisponiveis.some(
+        (u) =>
+          u.perfil === 'SUPERADMIN' &&
+          (u.email.toLowerCase() === idNormalizado || u.id.toLowerCase() === idNormalizado)
+      ));
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isPortalMaster || isIdentificadorMaster) {
+      await executarLoginMaster(true);
+      return;
+    }
+
     const idUsar = identificador.trim();
     if (!idUsar) {
       setErro('Informe seu e-mail ou nome de usuário cadastrado.');
@@ -136,22 +245,6 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSucesso, onIrParaAd
     setSucessoMsg('');
 
     try {
-      if (isPortalMaster) {
-        const resMaster = await loginAdminGeral(idUsar, senha);
-        if (resMaster.sucesso && resMaster.usuario) {
-          setSucessoMsg('Acesso Master autorizado! Abrindo Administração Geral...');
-          const masterUser = resMaster.usuario;
-          setTimeout(() => {
-            if (onLoginSucesso) {
-              onLoginSucesso(masterUser, false);
-            }
-          }, 350);
-        } else {
-          setErro(resMaster.mensagem || 'Credenciais inválidas para o Administrador Geral.');
-        }
-        return;
-      }
-
       const res = await loginUsuario(idUsar, senha);
       if (res.sucesso && res.usuario) {
         const user = res.usuario;
@@ -173,6 +266,8 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSucesso, onIrParaAd
     setCarregando(true);
     setErro('');
     setSucessoMsg('');
+    setPrecisaVerificarEmail(false);
+    setAvisoVerificacao('');
     try {
       const res = await loginComGoogleNuvem(isPortalMaster);
       if (res.sucesso && res.usuario) {
@@ -196,6 +291,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSucesso, onIrParaAd
   };
 
   const portalRestritoLoja = !isPortalMaster && (isPortalLojaContext || isAcessoLojistaConvite);
+  const modoFormularioMaster = !portalRestritoLoja && (isPortalMaster || isIdentificadorMaster);
 
   // Identifica a oficina exibida exclusivamente quando em portal de loja ou ativa (inclusive em novo dispositivo antes do login Google)
   const oficinaExibida = portalRestritoLoja
@@ -316,6 +412,36 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSucesso, onIrParaAd
             </div>
           )}
 
+          {avisoVerificacao && (
+            <div className="p-3 bg-amber-950/50 border border-amber-600/60 rounded-xl space-y-2 text-xs text-amber-100 animate-in fade-in">
+              <div className="flex items-start gap-2.5">
+                <Mail className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                <div className="flex-1">
+                  <p className="font-semibold text-amber-200">Confirmação de e-mail pendente no Firebase</p>
+                  <p className="text-amber-200/90 mt-0.5 leading-relaxed">{avisoVerificacao}</p>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2 pl-6">
+                <button
+                  type="button"
+                  disabled={carregando || sincronizandoNuvem}
+                  onClick={() => void handleReenviarVerificacao()}
+                  className="px-2.5 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/50 text-amber-200 font-semibold text-[11px] transition cursor-pointer disabled:opacity-50"
+                >
+                  Reenviar link de verificação
+                </button>
+                <button
+                  type="button"
+                  disabled={carregando || sincronizandoNuvem}
+                  onClick={() => void handleEnviarRedefinicao()}
+                  className="px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 font-medium text-[11px] transition cursor-pointer disabled:opacity-50"
+                >
+                  Enviar link de senha
+                </button>
+              </div>
+            </div>
+          )}
+
           {erro && (
             <div className="p-3 bg-red-950/60 border border-red-800/80 rounded-xl flex items-start gap-2.5 text-xs text-red-200 animate-in fade-in">
               <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
@@ -377,8 +503,12 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSucesso, onIrParaAd
               className="w-full py-2 text-[11px] font-semibold text-zinc-400 hover:text-zinc-200 border border-zinc-800 hover:border-zinc-700 rounded-xl bg-zinc-950/60 transition cursor-pointer"
             >
               {mostrarLoginLocal
-                ? 'Ocultar acesso offline com senha local'
-                : 'Acesso Offline / Usar E-mail e Senha Local'}
+                ? modoFormularioMaster
+                  ? 'Ocultar acesso com e-mail e senha'
+                  : 'Ocultar acesso offline com senha local'
+                : portalRestritoLoja
+                ? 'Acesso Offline / Usar E-mail e Senha Local'
+                : 'Entrar com E-mail e Senha (Nuvem Master ou Offline)'}
             </button>
           </div>
 
@@ -401,7 +531,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSucesso, onIrParaAd
                     required
                     value={identificador}
                     onChange={(e) => setIdentificador(e.target.value)}
-                    placeholder="admin@sualoja.com"
+                    placeholder={modoFormularioMaster ? 'maxagencia10@gmail.com' : 'admin@sualoja.com'}
                     className="w-full pl-9 pr-3 py-2.5 bg-zinc-950 border border-zinc-700 rounded-xl text-white text-xs sm:text-sm focus:outline-none focus:border-red-500 focus:ring-1 focus:ring-red-500 transition placeholder:text-zinc-600"
                   />
                 </div>
@@ -410,8 +540,10 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSucesso, onIrParaAd
               {/* Senha */}
               <div>
                 <label className="block text-xs font-semibold text-zinc-300 mb-1.5 flex items-center justify-between">
-                  <span>Senha Local</span>
-                  <span className="text-[11px] text-zinc-500 font-normal">Apenas para acesso offline</span>
+                  <span>{modoFormularioMaster ? 'Senha de Acesso' : 'Senha Local'}</span>
+                  <span className="text-[11px] text-zinc-500 font-normal">
+                    {modoFormularioMaster ? 'Nuvem Firebase ou Local' : 'Apenas para acesso offline'}
+                  </span>
                 </label>
                 <div className="relative">
                   <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-zinc-500">
@@ -438,18 +570,22 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSucesso, onIrParaAd
 
               <button
                 type="submit"
-                disabled={carregando}
-                className="w-full py-2.5 px-4 font-semibold text-xs rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-100 border border-zinc-700 transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                disabled={carregando || sincronizandoNuvem}
+                className={`w-full py-2.5 px-4 font-semibold text-xs rounded-xl border transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 ${
+                  modoFormularioMaster
+                    ? 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border-amber-500/40'
+                    : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-100 border-zinc-700'
+                }`}
               >
                 {carregando ? (
                   <>
                     <div className="w-4 h-4 border-2 border-current border-t-transparent rounded-full animate-spin" />
-                    <span>{isPortalMaster ? 'Autenticando Master...' : 'Validando acesso local...'}</span>
+                    <span>{modoFormularioMaster ? 'Autenticando Master na Nuvem...' : 'Validando acesso local...'}</span>
                   </>
-                ) : isPortalMaster ? (
+                ) : modoFormularioMaster ? (
                   <>
-                    <Crown className="w-4 h-4 text-amber-400" />
-                    <span>Entrar Offline na Administração Geral</span>
+                    <Cloud className="w-4 h-4 text-amber-400" />
+                    <span>Entrar na Nuvem com E-mail e Senha</span>
                   </>
                 ) : (
                   <>
@@ -458,6 +594,42 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSucesso, onIrParaAd
                   </>
                 )}
               </button>
+
+              {modoFormularioMaster && (
+                <div className="space-y-2">
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <button
+                      type="button"
+                      disabled={carregando || sincronizandoNuvem}
+                      onClick={() => void executarLoginMaster(false)}
+                      className="flex-1 py-2 px-3 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700 font-semibold text-[11px] rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      <Crown className="w-3.5 h-3.5 text-amber-400" />
+                      <span>Entrar Offline (Local)</span>
+                    </button>
+                    {(precisaVerificarEmail || podeRedefinirSenha || identificador.includes('@')) && (
+                      <button
+                        type="button"
+                        disabled={carregando || sincronizandoNuvem}
+                        onClick={() => void handleReenviarVerificacao()}
+                        className="flex-1 py-2 px-3 bg-zinc-950 hover:bg-zinc-800 text-amber-300 hover:text-amber-200 border border-amber-500/30 font-medium text-[11px] rounded-xl transition cursor-pointer disabled:opacity-50"
+                      >
+                        Reenviar link de verificação
+                      </button>
+                    )}
+                  </div>
+                  {(podeRedefinirSenha || identificador.includes('@')) && (
+                    <button
+                      type="button"
+                      disabled={carregando || sincronizandoNuvem}
+                      onClick={() => void handleEnviarRedefinicao()}
+                      className="w-full py-1.5 px-3 bg-zinc-950 hover:bg-zinc-800 text-zinc-400 hover:text-zinc-200 border border-zinc-800 font-medium text-[11px] rounded-xl transition cursor-pointer disabled:opacity-50"
+                    >
+                      Definir/redefinir senha na nuvem (e-mail)
+                    </button>
+                  )}
+                </div>
+              )}
             </form>
           )}
 
