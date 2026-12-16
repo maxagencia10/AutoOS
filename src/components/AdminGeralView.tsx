@@ -78,7 +78,7 @@ export const AdminGeralView: React.FC<AdminGeralViewProps> = ({ onVoltarParaOfic
     null;
 
   const [masterNome, setMasterNome] = useState(contaMasterAtual?.nome || 'Administrador Geral (Master)');
-  const [masterEmail, setMasterEmail] = useState(contaMasterAtual?.email || 'maxagencia@gmail.com');
+  const [masterEmail, setMasterEmail] = useState(contaMasterAtual?.email || 'maxagencia10@gmail.com');
   const [masterTelefone, setMasterTelefone] = useState(contaMasterAtual?.telefone || '');
   const [masterNovaSenha, setMasterNovaSenha] = useState('');
   const [masterConfirmarSenha, setMasterConfirmarSenha] = useState('');
@@ -756,7 +756,7 @@ export const AdminGeralView: React.FC<AdminGeralViewProps> = ({ onVoltarParaOfic
                     required
                     value={masterEmail}
                     onChange={(e) => setMasterEmail(e.target.value)}
-                    placeholder="maxagencia@gmail.com"
+                    placeholder="maxagencia10@gmail.com"
                     className="w-full pl-9 pr-3 py-2.5 bg-zinc-950 border border-zinc-700 rounded-xl text-white text-xs sm:text-sm focus:outline-none focus:border-amber-500"
                   />
                 </div>

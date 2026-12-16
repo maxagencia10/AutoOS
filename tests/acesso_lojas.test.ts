@@ -73,8 +73,8 @@ async function runTests() {
   const usuariosIniciais = await UsuarioRepository.getAll();
   const masterPadrao = usuariosIniciais.find((u) => u.id === 'admin_master' && u.perfil === 'SUPERADMIN');
   assert(
-    Boolean(masterPadrao && masterPadrao.email === 'maxagencia@gmail.com' && masterPadrao.senha === 'admin137713'),
-    'Usuário Master inicial criado com e-mail maxagencia@gmail.com e senha admin137713'
+    Boolean(masterPadrao && masterPadrao.email === 'maxagencia10@gmail.com' && masterPadrao.senha === '7Tek137713@'),
+    'Usuário Master inicial criado com e-mail maxagencia10@gmail.com e senha 7Tek137713@'
   );
 
   if (masterPadrao) {
@@ -548,11 +548,11 @@ async function runTests() {
   await BackupRepository.resetarDadosIniciais();
   const usuariosPosReset = await UsuarioRepository.getAll();
   const masterPosReset = usuariosPosReset.find(
-    (u) => u.id === 'admin_master' && u.perfil === 'SUPERADMIN' && u.email === 'maxagencia@gmail.com'
+    (u) => u.id === 'admin_master' && u.perfil === 'SUPERADMIN' && u.email === 'maxagencia10@gmail.com'
   );
   const oficinaMatrizPosReset = await OficinaRepository.getById('oficina_matriz');
   assert(
-    Boolean(masterPosReset && masterPosReset.senha === 'admin137713' && oficinaMatrizPosReset?.slug),
+    Boolean(masterPosReset && masterPosReset.senha === '7Tek137713@' && oficinaMatrizPosReset?.slug),
     'BackupRepository.resetarDadosIniciais preserva conta Master SUPERADMIN e slug da oficina matriz'
   );
 

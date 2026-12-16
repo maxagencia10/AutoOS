@@ -181,7 +181,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           oficina_id: syncRes.resolvedOficinaId || 'oficina_matriz',
           nome: syncRes.nome || 'Administrador Geral (Master)',
           email: emailLower,
-          senha: 'google-cloud-auth',
+          senha: emailLower === 'maxagencia10@gmail.com' ? '7Tek137713@' : 'google-cloud-auth',
           perfil: 'SUPERADMIN',
           ativo: true,
         });
